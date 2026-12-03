@@ -225,6 +225,7 @@ curl -X POST 'https://<host>/api/open/saasGetBal' \
 | `account bind other user` | 账号已绑定到其他用户 | `WALLET_ACCOUNT_BIND_CONFLICT` |
 | `This account is already bound on another platform. Please unbind it on that platform before re-binding` | `/saasBindApp`、`/saasAppBankList` 的绑定归属冲突 | `WALLET_ACCOUNT_BIND_CONFLICT` |
 | `account unauthorized` | 账号不存在、未绑定到当前用户，或被禁用/封禁（本地「账号查不到」统一用这条） | `WALLET_ACCOUNT_UNAUTHORIZED` |
+| `account unauthorized. no main account` | **仅 `paytmbusinessotp`**：验码通过但网关判定该手机号不是商户主账号（`is_owner=false` 或 `isMerchant=0`），子账号不能用于代收/代付，绑定被拒绝 | `WALLET_ACCOUNT_UNAUTHORIZED` |
 | `no upi available` | 账号能登录但拿不到收款地址（收款的 VPA 与钱包主 VPA 都为空；paytmbusinessotp 上游未返回收款字段时也是这条） | `WALLET_NO_UPI_AVAILABLE` |
 | `retry again` | 同类请求正在处理（分布式锁未释放），稍后重试 | `WALLET_UPSTREAM_ERROR` |
 | `third pay error` | 上游钱包返回失败，`message` 里可能带上游原文 | 按上游原文归类，认不出则 `WALLET_UPSTREAM_ERROR` |
@@ -1254,6 +1255,39 @@ POST /saasGetRawTrade
 - `txnId` 与 `utr` 都没传返回 `txnId or utr is required`（`WALLET_PARAM_INVALID`）。
 - 查不到账单返回 `trade not found`（`WALLET_PARAM_INVALID`），常见原因是账单还没同步或 txnId/utr 传错。
 - `rawData` 是上游原文，大小不受 Open API 响应限制以外的约束；建议只在排查时按需调用。
+
+---
+
+### 4.3 上报成功率
+
+```
+POST /submitSuccessRate
+```
+
+商户侧统计的成功率上报给网关缓存，后台「订单交易统计」通知的用户维度会展示它。
+网关只有订单流水，算不出商户视角的成功率，所以由商户自己算好推上来。
+
+**请求参数**：
+
+| 字段 | 类型 | 必传 | 说明 |
+| --- | --- | --- | --- |
+| `successRate` | Number | 是 | 成功率，`0.95`（比例）或 `95`（百分比）都支持，服务端统一归一成百分比。取值必须落在 0–1 或 0–100 之间 |
+| `ttlMinutes` | Integer | 否 | 缓存有效期（分钟），默认 `10`；非正数按默认值处理 |
+
+**响应**：无 `data`（`data: null`）。
+
+**示例**：
+
+```json
+{ "successRate": 0.95, "ttlMinutes": 10 }
+```
+
+**注意**：
+
+- 按 API Key 所属用户缓存，同一用户重复上报直接覆盖。
+- **需要周期性上报**：缓存过期后通知里就不再展示成功率（而不是拿旧值误导），建议上报间隔小于 `ttlMinutes`。
+- 值越界（如 `-1`、`101`）返回参数错误 `successRate should be between 0 and 100 (or 0 and 1)`。
+- 展示口径是「商户上报值」，与网关内部统计无关，四舍五入保留两位小数。
 
 ---
 
