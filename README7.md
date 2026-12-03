@@ -23,7 +23,7 @@
 9. [查询订阅订单](#9-查询订阅订单)
 10. [取消订阅](#10-取消订阅)
 11. [查询余额](#11-查询余额)
-12. [订单异步通知](#12-订单异步通知)
+12. [异步通知](#12-异步通知)
 13. [状态枚举与格式约定](#13-状态枚举与格式约定)
 14. [常见问题排查](#14-常见问题排查)
 
@@ -39,7 +39,7 @@
 | `X-API-KEY` | 调用凭据，放在请求头中 |
 | `apiSecret` | 签名密钥，只用于计算签名，不随请求传输 |
 | IP 白名单 | 在平台后台的 API Key 上配置，支持 IPv4/IPv6 地址与网段（如 `1.2.3.4`、`10.0.0.0/8`、`2606:4700::/32`），多个用英文逗号分隔 |
-| 代收回调地址 | 在 API Key 上配置；创建支付订单未传 `notify_url` 时，平台使用该地址通知商户 |
+| 代收回调地址 | 在 API Key 上配置；创建支付订单或订阅订单未传 `notify_url` 时，平台使用该地址通知商户 |
 
 ### 1.1 调用来源限制
 
@@ -239,7 +239,7 @@ function paypalSign(params, apiSecret) {
 - 命中重复时返回 `401`，`message` 为 `Duplicate request, please regenerate timestamp and sign`。
 - 去重键是签名本身，且**签名校验一通过就占用该键**：即使这次请求随后因为参数错误返回 `400`，同一个签名也不能再用第二次。
 - 因此**任何重试都必须重新生成 `timestamp` 并重新签名**，不能把上一次的请求原样再发一次。
-- 网络超时后的重试同理：原样重发会命中去重，重新签名后重发则会正常执行。若上一次其实已经成功，创建类接口会因 `trade_no` 幂等返回原订单，不会重复下单（见 [3.2](#32-幂等)）；查询类接口也可以直接用来确认结果。
+- 网络超时后的重试同理：原样重发会命中去重，重新签名后重发则会正常执行。若上一次其实已经成功，用相同 `trade_no` 再次下单会返回 `400` 提示订单号已存在，不会重复下单（见 [3.2](#32-幂等)），请改用[查询接口](#7-查询支付订单)确认结果。
 
 ### 3.1 时间戳
 
@@ -251,8 +251,10 @@ function paypalSign(params, apiSecret) {
 
 ### 3.2 幂等
 
-- 创建支付订单：`trade_no` 是**商户侧幂等键**，同一商户下 `trade_no` 重复时会直接返回原订单（不会重复扣款）。**即使金额等参数不同，也返回原订单**，请勿复用 `trade_no`。
-- 创建订阅订单：同样以 `trade_no` 为幂等键，重复下单返回原订阅。
+- 创建支付订单：`trade_no` 在同一商户下**唯一**，一旦下过单就**不能重复使用**。重复下单返回 `400`，错误信息为 `商户订单号 xxx 已存在, 请勿重复下单`；不会重复扣款，也**不会返回原订单信息**，需要原订单请调用[查询支付订单](#7-查询支付订单)。
+- 创建订阅订单：规则相同，重复下单同样返回 `400` 重复提示，不会创建新订阅。
+- 支付订单与订阅订单是两个独立的订单体系，**同一个 `trade_no` 不能同时用于支付和订阅**，请按业务分别编号。
+- 同一 `trade_no` 的两个请求**同时到达**时，后到的请求会等待前一个处理完（最多 5 秒）再判定；等待超时返回 `商户订单号 xxx 正在处理中, 请勿重复提交`，稍后用相同 `trade_no` 重试会得到「已存在」的提示，不会重复扣款。
 - 查询类接口天然幂等，可放心重试。
 
 ---
@@ -373,7 +375,7 @@ HTTP `403` 的响应体仍是标准 JSON，只是 `code` 为 `401`、`message` �
 |------|------|------|
 | 创建支付订单 | `POST /api/open/pay/order` | 生成收银台地址，引导用户完成 PayPal 支付 |
 | 查询支付订单 | `POST /api/open/pay/order/query` | 按平台订单号或商户订单号查询 |
-| 创建订阅订单 | `POST /api/open/pay/subscription` | 生成订阅确认地址 |
+| 创建订阅订单 | `POST /api/open/pay/subscription` | 返回订阅确认页 `subscribe_url`（推荐）与 PayPal 直连链接 `approve_url` |
 | 查询订阅订单 | `POST /api/open/pay/subscription/query` | 查询订阅详情与状态 |
 | 取消订阅 | `POST /api/open/pay/subscription/cancel` | 取消已成功订阅的订阅（仅 `ACTIVE`、`SUSPENDED` 可取消） |
 | 查询余额 | `POST /api/open/balance/query` | 查询指定币种的余额与冻结金额 |
@@ -467,7 +469,8 @@ HTTP `403` 的响应体仍是标准 JSON，只是 `code` 为 `401`、`message` �
 
 - 返回的 `url` 是平台收银台地址，**不是** PayPal 的支付地址，请直接让用户访问。
 - 下单成功只代表订单已受理，最终支付结果以**异步通知**或查询接口为准。
-- 重复提交相同 `trade_no` 时返回原订单数据（包含原 `url`），不会生成新订单。
+- 用户可以在 PayPal 完成付款，但**不要在本地自行把订单置为成功**：平台会以 PayPal 的真实扣款状态为准。若用户付完款后关闭了页面、没有回到收银台，平台会在约 10 分钟内自动查询 PayPal 并补单；若用户一直未完成付款，订单在 72 小时后自动关闭为 `failed`，并推送失败通知。
+- 重复提交相同 `trade_no` 时返回 `400` 与 `商户订单号 xxx 已存在, 请勿重复下单`，不会生成新订单；需要原订单请改用查询接口。
 
 ---
 
@@ -559,8 +562,10 @@ HTTP `403` 的响应体仍是标准 JSON，只是 `code` 为 `401`、`message` �
 | `merchant_no` | string | 是 | 必须与 API Key 所属商户一致 | 商户编号 |
 | `trade_no` | string | 是 | ≤64 字符 | 商户订阅订单号，同一商户下唯一，幂等键 |
 | `product_no` | string | 是 | ≤32 字符，仅字母/数字/下划线/中划线 | 订阅产品编号 |
+| `quantity` | int | 否 | 1~100000，默认 1 | 购买数量；仅按量/阶梯定价的产品生效，固定价产品忽略 |
 | `return_url` | string | 否 | ≤512 字符，`http://` 或 `https://` 开头 | 用户在 PayPal 确认订阅后的跳转地址；不传时使用平台默认订阅结果页 |
 | `cancel_url` | string | 否 | ≤512 字符，`http://` 或 `https://` 开头 | 用户取消订阅后的跳转地址；不传时使用平台默认订阅结果页 |
+| `notify_url` | string | 否 | ≤512 字符，`http://` 或 `https://` 开头 | 订阅异步通知地址；不传时使用 API Key 上配置的代收回调地址，见 [8.6](#86-订阅异步通知) |
 | `extra` | string | 否 | ≤255 字符 | 商户透传参数 |
 | `version` | string | 否 | 不传按 `v1` 处理 | 接口版本，目前只支持 `v1` |
 | `member_name` | string | 否 | ≤64 字符 | 用户唯一标识 |
@@ -568,7 +573,9 @@ HTTP `403` 的响应体仍是标准 JSON，只是 `code` 为 `401`、`message` �
 | `timestamp` | string | 是 | 10 位或 13 位数字 | 时间戳 |
 | `sign` | string | 是 | — | 签名 |
 
-> **每期金额、币种、订阅周期与总期数都由订阅产品配置决定，下单时不能修改。** 请先与平台确认订阅产品编号。
+> **每期金额、币种、订阅周期与总期数都由订阅产品配置决定，下单时不能修改。**
+> 按量（QUANTITY）、按量阶梯（VOLUME）、阶梯累计（TIERED）三种定价模型的产品，每期金额 = 产品定价规则 × `quantity`。
+> 请先与平台确认订阅产品编号与定价模型。
 
 ### 8.2 请求示例
 
@@ -577,8 +584,10 @@ HTTP `403` 的响应体仍是标准 JSON，只是 `code` 为 `401`、`message` �
   "merchant_no": "M10001",
   "trade_no": "SUB20261106001",
   "product_no": "SUB_USD_MONTHLY",
+  "quantity": 1,
   "return_url": "https://merchant.example.com/subscription/return",
   "cancel_url": "https://merchant.example.com/subscription/cancel",
+  "notify_url": "https://merchant.example.com/paypal/subscription/notify",
   "member_name": "user_8899",
   "timestamp": "1762339200",
   "sign": "97B498985BB8AB4DFE52D0BA44F7B2C04C41770C8AFAECB960746562D2F6D8BE"
@@ -595,11 +604,13 @@ HTTP `403` 的响应体仍是标准 JSON，只是 `code` 为 `401`、`message` �
 | `product_no` | string | 订阅产品编号 |
 | `currency` | string | 扣款币种 |
 | `amount` | string | 每期金额，两位小数 |
+| `quantity` | int | 购买数量 |
 | `interval_unit` | string | 订阅周期单位：`DAY` / `WEEK` / `MONTH` / `YEAR` |
 | `interval_count` | int | 每期跨越的周期数（如 `MONTH` + `1` 表示每月一期） |
 | `total_cycles` | int | 总期数，`0` 表示不限 |
 | `order_time` | long | 下单时间，秒级时间戳 |
-| `approve_url` | string | **用户确认订阅地址**，请引导用户打开并完成确认 |
+| `subscribe_url` | string | **推荐使用：平台托管确认页**，页面内嵌 PayPal 订阅按钮，用户在这里完成授权 |
+| `approve_url` | string | PayPal 直连确认链接，商户自行跳转时使用（不经过平台页面，需自行调用核验） |
 | `status` | string | 订阅状态，初始为 `APPROVAL_PENDING` |
 
 ### 8.4 响应示例
@@ -617,10 +628,12 @@ HTTP `403` 的响应体仍是标准 JSON，只是 `code` 为 `401`、`message` �
       "product_no": "SUB_USD_MONTHLY",
       "currency": "USD",
       "amount": "9.99",
+      "quantity": 1,
       "interval_unit": "MONTH",
       "interval_count": 1,
       "total_cycles": 0,
       "order_time": 1762339201,
+      "subscribe_url": "https://paypal-gateway.example.com/paypal-subscribe/C20261203000001",
       "approve_url": "https://www.sandbox.paypal.com/webapps/billing/subscriptions?ba_token=BA-xxx",
       "status": "APPROVAL_PENDING"
     }
@@ -630,9 +643,78 @@ HTTP `403` 的响应体仍是标准 JSON，只是 `code` 为 `401`、`message` �
 
 ### 8.5 注意事项
 
-- 用户必须在 `approve_url` 完成确认后订阅才会生效，状态会从 `APPROVAL_PENDING` 变为 `APPROVED` → `ACTIVE`。
-- **订阅没有推送给商户的异步通知**，订阅状态变化请通过[查询订阅订单](#9-查询订阅订单)接口获取（建议按业务需要轮询）。
-- 重复提交相同 `trade_no` 时返回原订阅，不会重复创建。
+- **推荐引导用户打开 `subscribe_url`**：这是平台托管确认页，页面内嵌 PayPal 订阅按钮，用户授权后由平台服务端向 PayPal 核验，状态变为 `ACTIVE` 才算生效。
+- 也可以直接使用 `approve_url`（PayPal 原生页面）：用户确认后 PayPal 会带回 `return_url`，但平台不会自动核验，**商户需要在服务端触发一次核验**（或等待平台对账任务把状态同步为 `ACTIVE`）。
+- 用户未完成授权时订阅停在 `APPROVAL_PENDING`，不会产生扣款；超过保留期限（默认 24 小时）会被平台自动取消。
+- **每期扣款由 PayPal 按计费计划自动执行**，平台不主动扣款；`subscribed_cycles`、`next_billing_time`、`last_payment_time` 由平台定期与 PayPal 对账后更新，可能有几分钟延迟。
+- 扣款连续失败达到产品计划配置的阈值后，PayPal 会把订阅置为 `SUSPENDED`，平台会发出系统通知。
+- **订阅支持异步通知**：订阅生效、每期续订、取消、到期、扣款失败都会向 `notify_url` 推送（未传时取 API Key 配置的代收回调地址），报文与签名规则见 [8.6 订阅异步通知](#86-订阅异步通知)。
+- 重复提交相同 `trade_no` 时返回 `400` 与 `商户订单号 xxx 已存在, 请勿重复下单`，不会重复创建订阅；需要原订阅请改用查询接口。
+
+### 8.6 订阅异步通知
+
+平台在订阅事件发生时向 `notify_url` 发送 `POST`（`Content-Type: application/json`），商户返回 HTTP 2xx 视为成功；
+失败按 **0m / 1m / 5m / 10m / 30m** 的间隔重试，仍失败则停止。同一事件只会通知一次（按「订阅 + 事件 + 期数」去重）。
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `platform_trace_no` | string | 平台订阅订单号 |
+| `trade_no` | string | 商户订阅订单号 |
+| `merchant_no` | string | 商户编号 |
+| `product_no` | string | 订阅产品编号 |
+| `currency` | string | 扣款币种 |
+| `amount` | string | 每期金额，两位小数 |
+| `quantity` | string | 购买数量 |
+| `event_type` | string | 见下表 |
+| `cycle` | string | 续订时为已扣款期数，其它事件为空串 |
+| `status` | string | 事件发生后的订阅状态 |
+| `subscription_id` | string | PayPal 订阅号（`I-` 开头） |
+| `order_time` | string | 下单时间，秒级时间戳 |
+| `extra` | string | 商户下单时透传的参数 |
+| `sign` | string | 签名 |
+
+通知示例（第 3 期续订）：
+
+```json
+{
+  "platform_trace_no": "AC20261203142928767954276",
+  "trade_no": "SUB20261203001",
+  "merchant_no": "M10001",
+  "product_no": "SUB_USD_MONTHLY",
+  "currency": "USD",
+  "amount": "9.90",
+  "quantity": "1",
+  "event_type": "SUBSCRIPTION.RENEWAL",
+  "cycle": "3",
+  "status": "ACTIVE",
+  "subscription_id": "I-BW452GLLEP1G",
+  "order_time": "1764734400",
+  "extra": "order-extra-001",
+  "sign": "3F7C1B2E9D0A4C6B8E5F1A3D7C9B0E2F4A6C8D0E1B3F5A7C9D1E3B5F7A9C1D3E"
+}
+```
+
+事件类型：
+
+| event_type | 触发时机 |
+|------------|----------|
+| `SUBSCRIPTION.ACTIVATED` | 买家完成授权、订阅首次生效 |
+| `SUBSCRIPTION.RENEWAL` | 每扣款成功一期推一次，`cycle` 为该期期数（第 2 期起） |
+| `SUBSCRIPTION.CANCELLED` | 后台/开放接口取消，或 PayPal 侧取消、未确认超时清理 |
+| `SUBSCRIPTION.EXPIRED` | 扣满总期数到期 |
+| `SUBSCRIPTION.PAYMENT_FAILED` | PayPal 报告的扣款失败次数增加 |
+
+签名规则与支付订单通知一致：去掉 `sign` 后按参数名排序，拼接 `key=value`，以 API Key 的 `apiSecret` 为密钥做 HMAC-SHA256，取大写十六进制。
+
+**重试与应答**
+
+- 商户校验签名后返回 HTTP 2xx（建议返回纯文本 `success`）即视为成功；非 2xx 或请求异常会重试。
+- 首次立即发送，失败后分别在 **1、5、10、30 分钟**后重试，共最多 **5 次**，仍失败则停止。
+- 订阅通知**暂不支持后台手动补发**，漏收时请通过[查询订阅订单](#9-查询订阅订单)对账。
+- 平台已按「订阅 + 事件 + 期数」去重，但重试与成功应答的时序仍可能交错，请以
+  `platform_trace_no` + `event_type`（续订再加 `cycle`）做幂等。
+
+> 通知只保证"最终送达"，可能有几秒到几分钟延迟（由定时任务每 30 秒批量发送）。需要实时状态请同时调用[查询订阅订单](#9-查询订阅订单)。
 
 ---
 
@@ -680,7 +762,7 @@ HTTP `403` 的响应体仍是标准 JSON，只是 `code` 为 `401`、`message` �
 | `subscribed_cycles` | int | 已订阅（已扣款）期数，未扣款时为 `0` |
 | `status` | string | 订阅状态，见 [13.1](#131-订阅状态) |
 | `subscribing` | boolean | 是否订阅中，等价于 `status == "ACTIVE"` |
-| `paypal_subscription_id` | string | PayPal 订阅号，订阅生效后才有 |
+| `paypal_subscription_id` | string | Billing Agreement ID（`I-` 开头），订阅创建后即有 |
 | `payer_name` | string | 订阅人姓名，订阅生效后由 PayPal 带回 |
 | `payer_email` | string | 订阅人邮箱，订阅生效后由 PayPal 带回 |
 | `order_time` | long | 下单时间，秒级时间戳 |
@@ -724,6 +806,8 @@ HTTP `403` 的响应体仍是标准 JSON，只是 `code` 为 `401`、`message` �
 
 - 只能查询当前 API Key 所属商户名下的订阅。
 - 订阅不存在与不属于当前商户返回相同的提示 `订阅不存在: xxx`。
+- 订阅状态由核验、回调与定时对账共同维护：`subscribed_cycles`、`next_billing_time`、`last_payment_time`
+  可能有几分钟延迟，期间以 [8.6 异步通知](#86-订阅异步通知) 作为变更推送。
 
 ---
 
@@ -753,12 +837,14 @@ HTTP `403` 的响应体仍是标准 JSON，只是 `code` 为 `401`、`message` �
 ### 10.3 取消规则
 
 - **只有订阅成功的才能取消。** 用户必须在 PayPal 完成确认、订阅进入生效状态（`ACTIVE`）后才可取消；已暂停的 `SUSPENDED` 同样可以取消。
-- 仍处于 `APPROVAL_PENDING`（用户尚未在 PayPal 确认）或 `APPROVED`（已确认但尚未扣款成功）的订阅不能取消，此时没有已建立的扣款关系，请引导用户不要继续完成确认即可。
-- 平台先调用 PayPal 取消，**PayPal 取消成功后**才更新本地状态；PayPal 调用失败时订阅保持原状态并返回 `400`。
+- 仍处于 `APPROVAL_PENDING`（用户尚未在 PayPal 完成确认）的订阅不能取消，此时还没有建立扣款授权，请引导用户不要继续完成确认即可。
+- 平台先向 PayPal 刷新一次已扣款期数并结算该订阅的手续费，再调用 PayPal 取消，**PayPal 取消成功后**才更新本地状态；
+  PayPal 调用失败时订阅保持原状态并返回 `400`。
+- 取消成功后会推送一条 `SUBSCRIPTION.CANCELLED` 异步通知（见 [8.6](#86-订阅异步通知)）。
 - 以下情况会返回 `400`：
   - `订阅已取消, 无需重复取消`（`CANCELLED`）
   - `订阅已到期, 无需取消`（`EXPIRED`）
-  - `订阅当前状态为 XXX, 只有订阅成功(ACTIVE)或已暂停(SUSPENDED)的订阅可以取消`（`APPROVAL_PENDING`、`APPROVED` 等其他状态）
+  - `订阅当前状态为 XXX, 只有订阅成功(ACTIVE)或已暂停(SUSPENDED)的订阅可以取消`（`APPROVAL_PENDING` 等其他状态）
   - `订阅缺少 PayPal 账号或订阅号, 无法取消`（订阅尚未在 PayPal 生效）
 - 取消后不再产生后续扣款，已扣款项不自动退款。
 
@@ -823,11 +909,12 @@ HTTP `403` 的响应体仍是标准 JSON，只是 `code` 为 `401`、`message` �
 
 ---
 
-## 12. 订单异步通知
+## 12. 异步通知
 
 支付订单进入终态（支付成功 `success` / 支付失败 `failed`）后，平台会向订单的 `notify_url`（未传时取 API Key 上配置的代收回调地址）发送 **HTTP POST**，`Content-Type: application/json; charset=utf-8`。
 
-> 只有支付订单有异步通知；订阅订单没有推送，请使用查询接口获取状态。
+> 本节只讲**支付订单**的通知。订阅订单的通知（订阅生效、续订、取消、到期、扣款失败）报文不同，
+> 见 [8.6 订阅异步通知](#86-订阅异步通知)；两类通知共用同一个发送与重试机制。
 
 ### 12.1 通知报文
 
@@ -861,7 +948,7 @@ HTTP `403` 的响应体仍是标准 JSON，只是 `code` 为 `401`、`message` �
 }
 ```
 
-验签时按第 2 节算法，用**同一套 apiSecret** 重算（剔除 `sign`）并比对，例如上例的待签串为：
+验签时按第 2 节算法，用**同一套 apiSecret** 重算（剔除 `sign`）并比对（订阅通知的验签方式完全相同），例如上例的待签串为：
 
 ```text
 amount=100.00&currency=USD&extra=order-extra-001&merchant_no=M10001&order_time=1762339205&platform_trace_no=20261106120000001234&product_no=PP_USD_001&status=success&trade_no=PO20261106001
@@ -881,6 +968,7 @@ amount=100.00&currency=USD&extra=order-extra-001&merchant_no=M10001&order_time=1
 
 - 通知是**结果推送**，查询接口是**最终依据**：商户漏收通知时，请主动调用[查询支付订单](#7-查询支付订单)对账。
 - 通知中的 `status` 与查询接口的 `status` 取值一致，使用同一套判断逻辑。
+- 订阅同理：漏收订阅通知时调用[查询订阅订单](#9-查询订阅订单)，续订期数以 `subscribed_cycles` 为准。
 
 ---
 
@@ -890,12 +978,11 @@ amount=100.00&currency=USD&extra=order-extra-001&merchant_no=M10001&order_time=1
 
 | status | 说明 | 是否可取消 |
 |--------|------|-----------|
-| `APPROVAL_PENDING` | 已创建，等待用户在 PayPal 确认 | 否（尚未订阅成功） |
-| `APPROVED` | 用户已确认，等待生效 | 否（尚未订阅成功） |
+| `APPROVAL_PENDING` | 已创建，等待用户在 PayPal 授权 | 否（尚未订阅成功） |
 | `ACTIVE` | 订阅生效中（`subscribing = true`） | 是 |
-| `SUSPENDED` | 已暂停 | 是 |
+| `SUSPENDED` | 已暂停（连续扣款失败达到阈值） | 是 |
 | `CANCELLED` | 已取消 | 否（已取消） |
-| `EXPIRED` | 已到期 | 否（已到期） |
+| `EXPIRED` | 已到期（已扣满总期数） | 否（已到期） |
 
 > 判断"订阅成功"请用 `status == "ACTIVE"`（即 `subscribing == true`）；取消请见[第 10 节](#10-取消订阅)。
 
@@ -903,9 +990,9 @@ amount=100.00&currency=USD&extra=order-extra-001&merchant_no=M10001&order_time=1
 
 | status | 说明 |
 |--------|------|
-| `pending` | 待支付 |
+| `pending` | 待支付：用户还没在 PayPal 完成付款，或已付款但平台尚未完成补单（最多约 10 分钟） |
 | `success` | 支付成功 |
-| `failed` | 支付失败 |
+| `failed` | 支付失败：用户取消、PayPal 订单作废，或 72 小时内未完成支付自动关闭 |
 
 ### 13.3 金额与时间格式
 
@@ -937,6 +1024,9 @@ amount=100.00&currency=USD&extra=order-extra-001&merchant_no=M10001&order_time=1
 | 返回 `400 异步回调地址 notify_url 不能为空...` | 未传 `notify_url` 且 API Key 未配置代收回调地址 |
 | HTTP `500` + `code 500 系统繁忙` | 先检查请求体是否为合法 JSON（解析失败走这条路径），其次才是平台内部异常，重试时换新的 `timestamp` 并附上 `traceId` 报障 |
 | 返回 `400 订单不存在 / 订阅不存在` | 订单号错误，或该订单不属于当前 API Key 所属商户 |
+| 订阅一直 `APPROVAL_PENDING` | 用户未在 PayPal 完成授权。请确认用户打开的是 `subscribe_url`；超过 24 小时未授权会被平台自动取消，需要重新下单 |
+| 订阅已生效但收不到通知 | 检查下单时的 `notify_url`（未传时为 API Key 的代收回调地址）是否可公网访问、是否返回 HTTP 2xx；通知最多重试 5 次（0m/1m/5m/10m/30m），仍失败请改用查询接口核对 |
+| 订阅通知重复收到 | 平台按「订阅 + 事件 + 期数」去重，正常不会重复；若重试与成功响应时序交错，请按 `event_type + cycle` 幂等处理 |
 | HTTP `429` 纯文本 | 触发限流，降低频率并退避重试 |
 | HTTP `403` JSON（`code=401`，中文 message） | 无法识别客户端真实 IP，见 [4.3](#43-非-200-的-http-状态) |
 
