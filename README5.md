@@ -238,10 +238,10 @@ curl -X POST 'https://<host>/api/open/saasGetBal' \
 | 分类 | typeCode |
 | --- | --- |
 | OTP 类（`otpType`） | `mobikwikotp_v2`、`mobikwikotp`、`phonepebusiness`、`paytmbusiness`、`paytmbusinessotp`、`amazonpay`、`airtel`、`freecharge`、`phonepeotp`、`bharotp`、`yapeotp`、`navi` |
-| 应用类（`appType`） | `mobikwik`、`phonepe`、`phonepepay`、`paytm`、`bhar`、`mobikwik_wallet_auto_buy`、`yape`、`easypaisa` |
+| 应用类（`appType`） | `mobikwik`、`phonepe`、`phonepepay`、`paytm`、`bhar`、`mobikwik_wallet_auto_buy`、`yape`、`easypaisa`、`jazzcash` |
 
-- 支持代收（`sell`）：`bhar`、`paytm`、`phonepe`、`phonepepay`、`easypaisa`、`freecharge`、`mobikwik`、`mobikwikotp_v2`、`mobikwikotp`、`airtel`、`amazonpay`、`phonepebusiness`、`paytmbusiness`、`paytmbusinessotp`、`phonepeotp`、`bharotp`、`mobikwik_wallet_auto_buy`、`yape`、`yapeotp`、`navi`
-- 支持代付（`buy`）：`paytm`、`phonepe`、`phonepepay`、`easypaisa`、`mobikwik`、`mobikwikotp`、`amazonpay`、`mobikwikotp_v2`、`freecharge`、`phonepeotp`、`mobikwik_wallet_auto_buy`、`yape`、`yapeotp`
+- 支持代收（`sell`）：`bhar`、`paytm`、`phonepe`、`phonepepay`、`easypaisa`、`freecharge`、`mobikwik`、`mobikwikotp_v2`、`mobikwikotp`、`airtel`、`amazonpay`、`phonepebusiness`、`paytmbusiness`、`paytmbusinessotp`、`phonepeotp`、`bharotp`、`mobikwik_wallet_auto_buy`、`yape`、`yapeotp`、`navi`、`jazzcash`
+- 支持代付（`buy`）：`paytm`、`phonepe`、`phonepepay`、`easypaisa`、`mobikwik`、`mobikwikotp`、`amazonpay`、`mobikwikotp_v2`、`freecharge`、`phonepeotp`、`mobikwik_wallet_auto_buy`、`yape`、`yapeotp`、`jazzcash`
 
 > `phonepe` 与 `phonepepay` 是同一套 PhonePe 应用接口的两种账号类型：`phonepepay` 走 PIN 校验绑定，
 > 支持余额查询与代付，需要先调 `3.6 查询银行列表` 拿到 `bankAccountId` / `vpa` 再绑定；
@@ -272,6 +272,25 @@ curl -X POST 'https://<host>/api/open/saasGetBal' \
 > 代理出口连不上 `api.easypaisa.telenorbank.pk`）时，服务端会自动换一个 **PK 区代理**、
 > 落库后重试重登，最多 3 次；换代理后仍不通才置 `ban`。
 > `relogin_failed`（上游明确拒绝，如需过指纹 BVS）不换代理，直接按失败处理。
+
+> `jazzcash`（JazzCash，巴基斯坦）是 App 类钱包：登录会话由改包 App 上报、保存在账号的 `appToken`（JSON），
+> 绑定时由服务端注入 jazzcash 网关。币种 `PKR`。
+> - 收款地址：`/saasVpa` 返回 `GET /api/v1/profile` 的 `data.iban`。profile 没有 iban 说明账号没有可用的
+>   收款账号，直接返回 `account unauthorized. no upi available`（不再退回 `tillNumber` / 手机号）。
+> - 余额：上游字段拼写是 `avaliableBalance`，服务端按此读取。
+> - 代付：`payType=vpa` 走**钱包互转**，`vpa` 必须是 `03` 开头本地手机号（不支持 Raast 别名）；
+>   `payType=bank` 走 IBFT，`ifsc` 传银行代码，需额外传 `bankName`；
+>   收款方本身是钱包账号时传 `otherWallet=true`（此时 `bankName` 可空，网关按钱包通道处理）。
+> - 会话失效由网关自动重登重试一次；网关仍报账号不存在 / 冷却时账号会被置 `ban`。
+> - **对外手机号统一成 `0` 开头 11 位**：`923001234567` / `+923001234567` / `3001234567` 都会归一成
+>   `03001234567`；`921` 开头的老格式（`921195040875`）按 `03195040875` 处理。只校验位数与前导 0，
+>   不限制号段。归一后不是 11 位返回参数错误 `jazzcash phone must be 11 digits like 03001234567`。
+> - **调网关时**转成网关的国际格式：本地 `03` 号段去掉 `03` 加 `921`（`03195040875` → `921195040875`，
+>   与上游报文 `INITIATOR_MSISDN` 一致）；非 `03` 号段按「去掉前导 `0`，加 `92`」。本地号会被当成另一个账号。
+> - 账单：网关 `/api/v1/transactions` 返回大写字段（`TRANS_ID` / `TRX_DTTM` / `GROSS_AMT` / `TRX_TYPE`），
+>   方向按 `AC_FROM` / `AC_TO` 是否为本账号判断，对方信息取 `CONTEXT_DATA`。`utr` 等于交易号。
+>   系统返现（`Incentive Payment`，`INITIATOR_NAME=SP`）没有发起人，`payer` 记为「收款原因 - 原商户」，
+>   `sourceTxnId` 记原交易号（`CONTEXT_DATA.OriginalOrderId`），可与原二维码收款对账。
 
 > `yape` 与 `yapeotp` 是同一钱包（Yape，秘鲁）的两种接入方式：`yape` 走 `saasBindApp` 绑定，
 > `yapeotp` 走 `saasOtpSend` + `saasOtpVerity`（设备绑定 + 人脸 + 短信验证码），
@@ -839,6 +858,8 @@ POST /saasPay
 | `payeeName` | String | 条件 | 收款人全名。**Yape / Yape OTP 银行代付必传**；其他钱包可忽略 |
 | `amount` | String | 是 | 金额，必须大于 0；Yape / Yape OTP 会四舍五入到两位小数 |
 | `wallet` | Boolean | 否 | **仅 `mobikwik`**：`true` 用钱包（Pocket UPI）余额出款，默认 `false` 走银行卡通道；钱包支付只支持整数卢比 |
+| `bankName` | String | 条件 | **仅 `jazzcash`**：`payType=bank` 且 `otherWallet` 不为 `true` 时必传（上游 IBFT 要求 `bank_code` + `bank_name`） |
+| `otherWallet` | Boolean | 否 | **仅 `jazzcash`**：收款方是钱包账号时传 `true`，`bankCode` 可空（网关默认 `99`）；默认 `false` 走普通银行卡 |
 | `aliasType` | String | 否 | **仅 `easypaisa`**：收款方通道，`Easypaisa`（本行钱包）或 `Mobile Number`（JazzCash / 跨钱包手机号），也接受 `MSISDN` / `JazzCash` / `easypaisa wallet` 等写法。不传时按号段自动判断（见 3.4 注意） |
 
 **响应**：`SaasPayRespDto`
@@ -888,6 +909,17 @@ POST /saasPay
   - 上游返回 `PWM80422 couldn't find account number` / `ESB99999`（通道与号码不匹配）时，服务端自动换另一个
     手机号通道重试一次。这类失败发生在询价阶段，未扣款，可安全重试；其它失败不会重试，避免重复出款。
   - `payType=bank` 固定走 `Account Number`，`ifsc` 即 `bank_code`。
+- `jazzcash` 支持本接口：`payType=vpa` 只支持手机号收款（不支持 Raast 别名），服务端会先把
+  `92` 前缀归一成 `0` 开头 11 位；不是手机号返回参数错误
+  `jazzcash wallet transfer only supports mobile number receiver`；`payType=bank` 的 `ifsc` 是银行代码，
+  普通银行卡还需 `bankName`，收款方为钱包账号时传 `otherWallet=true` 即可省掉 `bankName`。
+  - `bankAccount` 可以直接传整条 IBAN（`PK08FAYS3259704000004624`），服务端会剥掉
+    `PK + 2 位校验位 + 4 位银行代码`，只把账号部分发给上游；纯账号原样透传。
+  - `ifsc`（银行代码）取 JazzCash 的银行代码，完整对照表见 3.6 末尾「jazzcash 银行代码对照表」
+    （如 Faysal Bank Limited = `52`，Meezan Bank Limited = `66`）。
+    服务端还会把成功出款学到的 `bankCode + bankName` 记进缓存，可用 `/saasAppBankList`
+    （`typeCode=jazzcash`）查询，返回项的 `accountId` 即银行代码。
+  失败时 `message` 形如 `init: upstream_error (ESB99999)`，`stage` 标明停在哪一步（`validation` / `init` / `confirm`）。
 - Yape / Yape OTP `payType=vpa` 时会先用收款手机号查询收款人全名，查不到则失败
   （`validateAccount failed, target name is empty`，`WALLET_PARAM_INVALID`）。
 - **超时/网络异常的语义**：如果转账请求已经发出但没拿到结果，返回
@@ -983,6 +1015,10 @@ POST /saasAppBankList
 供 `phonepepay` 绑定前选择收款账户：返回该账号在 PhonePe 下的全部银行卡与对应 VPA。
 其它类型（含 `phonepe`）直接返回空数组。
 
+`jazzcash` 例外：JazzCash 没有银行列表接口，这里返回服务端**学到的** `bankCode → bankName` 对照
+（从成功出款和账单 `CONTEXT_DATA` 里补录，存 Redis 跨实例共享）。返回项的 `accountId` 就是银行代码，
+代付时直接作为 `ifsc` 传回；还没学到任何银行时返回空数组。
+
 **请求参数**：
 
 | 字段 | 类型 | 必传 | 说明 |
@@ -998,7 +1034,7 @@ POST /saasAppBankList
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| `accountId` | String | 银行账户 ID，绑定 `phonepepay` 时作为 `bankAccountId` 传回 |
+| `accountId` | String | 银行账户 ID，绑定 `phonepepay` 时作为 `bankAccountId` 传回；`jazzcash` 下是银行代码（代付时作为 `ifsc`） |
 | `bankName` | String | 银行名称 |
 | `accountNo` | String | 银行账号（通常是掩码） |
 | `vpas` | Array\<String\> | 该账户下的收款 VPA，绑定时任选其一作为 `vpa` 传回 |
@@ -1032,6 +1068,62 @@ POST /saasAppBankList
   （`WALLET_ACCOUNT_BIND_CONFLICT`）。
 - 只返回 `active` 的银行卡；结果缓存 10 分钟，同一账号并发请求会串行执行。
 - 上游 3 次都拿不到资料时返回 `GET Bank List ERROR`。
+
+#### jazzcash 银行代码对照表
+
+离线对照（来源：JazzCash 上游 masterdata 接口，2026-12-04，共 49 家）。代付 `payType=bank` 时把左侧代码作为 `ifsc`、右侧名称作为 `bankName`：
+
+| bankCode | 银行名称 |
+| --- | --- |
+| 75 | JS Bank Limited - Zindigi |
+| 90 | First Women Bank Ltd |
+| 43 | Bank Alfalah |
+| 58 | Bank Makramah |
+| 49 | Habib Bank Limited |
+| 66 | Meezan Bank Limited |
+| 64 | Standard Chartered Bank |
+| 76 | Apna Microfinance Bank |
+| 16 | Raqami Islamic Digital Bank |
+| 48 | Allied Bank |
+| 11 | SADAPAY |
+| 42 | ZTBL |
+| 52 | Faysal Bank Limited |
+| 79 | MCB Bank Limited |
+| 61 | Soneri Bank |
+| 71 | Samba Bank Limited |
+| 92 | HBL MFB |
+| 44 | Bank Islami |
+| 88 | NRSP |
+| 56 | Dubai Islamic Bank |
+| 98 | NBP Fund Management |
+| 91 | MCB Islamic |
+| 58595300000 | Mobilink Microfinance Bank Limited |
+| 47 | Askari Bank |
+| 99 | NayaPay |
+| 32 | Mashreq Bank Pakistan Limited |
+| 89 | National Bank of Pakistan |
+| 81 | LOLC Microfinance |
+| 51 | KASB Bank |
+| 72 | Al Baraka Bank |
+| 60 | United Bank Limited |
+| 45 | Bank of Punjab |
+| 46 | Bank Al Habib |
+| 94 | Khushali Bank |
+| 41 | RUPIN |
+| 65 | NIB |
+| 73 | Sindh Bank |
+| 59 | Easypaisa Bank Limited |
+| 85 | U Microfinance Bank |
+| 77 | Habib Metro Bank |
+| 97 | OPay |
+| 86 | ABHI Microfinance Bank Limited |
+| 87 | Bank of Khyber |
+| 67 | Burj Bank |
+| 19 | Halan Microfinance Bank |
+| 17 | OneZapp |
+| 13 | Digitt+ |
+| 36 | Punjab Provincial Cooperative Bank Limited |
+| 23 | HugoBank Limited |
 
 ---
 
@@ -1285,7 +1377,9 @@ POST /submitSuccessRate
 **注意**：
 
 - 按 API Key 所属用户缓存，同一用户重复上报直接覆盖。
-- **需要周期性上报**：缓存过期后通知里就不再展示成功率（而不是拿旧值误导），建议上报间隔小于 `ttlMinutes`。
+- **同时落库**：每次上报都会按**印度时区**写一条当天快照，同一天只保留**最后一次**的值；
+  日报里的「昨日成功率」取自这条快照（Redis 里的值隔夜已过期）。
+- **需要周期性上报**：缓存过期后实时窗口就不再展示成功率（而不是拿旧值误导），建议上报间隔小于 `ttlMinutes`。
 - 值越界（如 `-1`、`101`）返回参数错误 `successRate should be between 0 and 100 (or 0 and 1)`。
 - 展示口径是「商户上报值」，与网关内部统计无关，四舍五入保留两位小数。
 
