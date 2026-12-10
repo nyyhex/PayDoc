@@ -286,9 +286,9 @@ function paypalSign(params, apiSecret) {
 | code | 含义 | 说明 |
 |------|------|------|
 | `200` | 成功 | 业务数据在 `data.result` 中 |
-| `400` | 参数或业务校验失败 | 例如金额格式不对、订单不存在；`message` 为中文具体原因 |
-| `401` | 鉴权失败 | API Key 无效、IP 不在白名单、签名错误、重复请求等；`message` 为英文原因（HTTP 403 场景为中文，见 4.3） |
-| `500` | 系统繁忙 | 平台内部异常，或请求体不是合法 JSON；请稍后用新的时间戳重试 |
+| `400` | 参数或业务校验失败 | 例如金额格式不对、订单不存在；`message` 为英文具体原因 |
+| `401` | 鉴权失败 | API Key 无效、IP 不在白名单、签名错误、重复请求等；`message` 为英文原因（HTTP 403 场景见 4.3） |
+| `500` | 系统异常 | 平台内部异常，或请求体不是合法 JSON；请稍后用新的时间戳重试 |
 
 > **重要：** 除限流（HTTP 429）、无法识别客户端 IP（HTTP 403）与请求体解析失败（HTTP 500）外，**所有失败响应的 HTTP 状态码都是 200**，业务结果以响应体中的 `code` 为准。请不要只判断 HTTP 状态码。
 
@@ -306,7 +306,7 @@ function paypalSign(params, apiSecret) {
 ```json
 {
   "code": 400,
-  "message": "订单金额 amount 最多支持2位小数, 当前为 100.001",
+  "message": "amount supports at most 2 decimal places, got 100.001",
   "tm": 1762339201,
   "data": null
 }
@@ -315,7 +315,7 @@ function paypalSign(params, apiSecret) {
 ```json
 {
   "code": 500,
-  "message": "系统繁忙",
+  "message": "System busy, please try again later",
   "tm": 1762339201,
   "data": null
 }
@@ -329,14 +329,14 @@ function paypalSign(params, apiSecret) {
 |-----------|--------------|--------|----------|
 | `429` | `text/plain` | `Too many requests, please slow down.`（**纯文本，不是 JSON**） | 单 IP 调用频率超过限流阈值 |
 | `403` | `application/json` | 标准 JSON 结构，`code` 为 `401`（见下方示例） | 无法识别客户端真实 IP |
-| `500` | `application/json` | `code` 为 `500`，`message` 为 `系统繁忙` | 请求体不是合法的 JSON 对象（解析失败时报错，见下方说明） |
+| `500` | `application/json` | `code` 为 `500`，`message` 为 `System busy, please try again later` | 请求体不是合法的 JSON 对象（解析失败时报错，见下方说明） |
 
-HTTP `403` 的响应体仍是标准 JSON，只是 `code` 为 `401`、`message` 为中文：
+HTTP `403` 的响应体仍是标准 JSON，只是 `code` 为 `401`、`message` 为英文：
 
 ```json
 {
   "code": 401,
-  "message": "无法确定客户端真实 IP: 请求经 Cloudflare 等代理转发, 但转发头里没有实际客户端地址, 已拒绝",
+  "message": "Cannot determine the real client IP: the request was forwarded by a proxy without the client address",
   "tm": 1762339201,
   "data": null
 }
@@ -349,7 +349,7 @@ HTTP `403` 的响应体仍是标准 JSON，只是 `code` 为 `401`、`message` �
 ```json
 {
   "code": 500,
-  "message": "系统繁忙",
+  "message": "Request body is not valid JSON",
   "traceId": "b3f1c2d4e5a6478f9c0d1e2f3a4b5c6d"
 }
 ```
@@ -880,7 +880,7 @@ HTTP `403` 的响应体仍是标准 JSON，只是 `code` 为 `401`、`message` �
 | `member_name` | string | 是 | ≤64 字符 | 用户唯一标识，会员页与续费记录以它关联 |
 | `member_email` | string | 否 | ≤128 字符 | 用户邮箱 |
 | `notify_url` | string | 否 | ≤512 字符 | 订阅事件回调地址；不传时取 API Key 配置的代收回调地址 |
-| `return_url` | string | 否 | ≤512 字符 | 用户完成付款后的跳转地址；不传时跳到平台会员页 |
+| `return_url` | string | 否 | ≤512 字符 | 用户完成付款后的跳转地址；传入后会员页会显示「Go back」按钮，不传则不显示 |
 | `version` | string | 否 | 不传按 `v1` 处理 | 接口版本 |
 | `timestamp` | string | 是 | 10 位或 13 位数字 | 时间戳 |
 | `sign` | string | 是 | — | 签名 |
@@ -1160,13 +1160,13 @@ amount=100.00&currency=USD&extra=order-extra-001&merchant_no=M10001&order_time=1
 | 返回 `400 订单金额 amount ...` | 金额不是数字、≤0 或超过 2 位小数 |
 | 返回 `400 币种不存在 / 已停用` | 币种代码错误或未启用，联系平台确认 |
 | 返回 `400 异步回调地址 notify_url 不能为空...` | 未传 `notify_url` 且 API Key 未配置代收回调地址 |
-| HTTP `500` + `code 500 系统繁忙` | 先检查请求体是否为合法 JSON（解析失败走这条路径），其次才是平台内部异常，重试时换新的 `timestamp` 并附上 `traceId` 报障 |
+| HTTP `500` + `code 500` | 先检查请求体是否为合法 JSON（解析失败走这条路径），其次才是平台内部异常，重试时换新的 `timestamp` 并附上 `traceId` 报障 |
 | 返回 `400 订单不存在 / 订阅不存在` | 订单号错误，或该订单不属于当前 API Key 所属商户 |
 | 订阅一直 `APPROVAL_PENDING` | 用户未在 PayPal 完成授权。请确认用户打开的是 `subscribe_url`；超过 24 小时未授权会被平台自动取消，需要重新下单 |
 | 订阅已生效但收不到通知 | 检查下单时的 `notify_url`（未传时为 API Key 的代收回调地址）是否可公网访问、是否返回 HTTP 2xx；通知最多重试 5 次（0m/1m/5m/10m/30m），仍失败请改用查询接口核对 |
 | 订阅通知重复收到 | 平台按「订阅 + 事件 + 期数」去重，正常不会重复；若重试与成功响应时序交错，请按 `event_type + cycle` 幂等处理 |
 | HTTP `429` 纯文本 | 触发限流，降低频率并退避重试 |
-| HTTP `403` JSON（`code=401`，中文 message） | 无法识别客户端真实 IP，见 [4.3](#43-非-200-的-http-状态) |
+| HTTP `403` JSON（`code=401`） | 无法识别客户端真实 IP，见 [4.3](#43-非-200-的-http-状态) |
 
 ---
 
