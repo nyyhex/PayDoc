@@ -963,12 +963,24 @@ Vault 订阅状态：
 
 ### 11.4 Vault 订阅的异步通知
 
-订阅事件会推送到 `notify_url`，事件类型与报文与第 8.6 节一致，额外说明：
+订阅事件会推送到 `notify_url`（未传时取 API Key 配置的代收回调地址），报文结构、签名算法、重试策略与
+[8.6](#86-订阅异步通知) 完全一致，差异只有两点：
 
-- `SUBSCRIPTION.ACTIVATED`：用户首次付款成功、付款方式已保存；
-- `SUBSCRIPTION.RENEWAL`：每成功扣款一期推一次，`cycle` 为该期期数（首期由 `ACTIVATED` 覆盖）；
-- `SUBSCRIPTION.PAYMENT_FAILED`：扣款失败次数增加；
-- `SUBSCRIPTION.CANCELLED` / `SUBSCRIPTION.EXPIRED`：取消 / 扣满到期。
+- `subscription_id` 字段返回的是**已保存的付款方式标识**（Vault ID），不是 `I-` 开头的协议号；
+- `extra` 固定为空串（Vault 下单不支持透传参数）。
+
+事件类型：
+
+| event_type | 触发时机 | `cycle` |
+|------------|----------|---------|
+| `SUBSCRIPTION.ACTIVATED` | 用户首次付款成功、付款方式已保存；扣款失败后换卡成功也按此事件再推一次 | 空串 |
+| `SUBSCRIPTION.RENEWAL` | 每成功扣款一期推一次（第 1 期由 `ACTIVATED` 覆盖） | 该期期数 |
+| `SUBSCRIPTION.PAYMENT_FAILED` | 连续扣款失败达到阈值、订阅转为 `PAYMENT_FAILED` | 空串 |
+| `SUBSCRIPTION.CANCELLED` | 开放接口/会员页取消续费，或用户删除已保存的付款方式 | 空串 |
+| `SUBSCRIPTION.EXPIRED` | 扣满总期数 | 空串 |
+
+> 扣款失败但**未达阈值**时不会推送：平台会按 `renew-retry-days` 自动重试，只有转为 `PAYMENT_FAILED`
+> 才推送一条，避免每次重试都打扰商户。
 
 ---
 
