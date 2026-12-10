@@ -22,10 +22,11 @@
 8. [创建订阅订单](#8-创建订阅订单)
 9. [查询订阅订单](#9-查询订阅订单)
 10. [取消订阅](#10-取消订阅)
-11. [查询余额](#11-查询余额)
-12. [异步通知](#12-异步通知)
-13. [状态枚举与格式约定](#13-状态枚举与格式约定)
-14. [常见问题排查](#14-常见问题排查)
+11. [Vault 订阅](#11-vault-订阅)
+12. [查询余额](#12-查询余额)
+13. [异步通知](#13-异步通知)
+14. [状态枚举与格式约定](#14-状态枚举与格式约定)
+15. [常见问题排查](#15-常见问题排查)
 
 ---
 
@@ -253,7 +254,8 @@ function paypalSign(params, apiSecret) {
 
 - 创建支付订单：`trade_no` 在同一商户下**唯一**，一旦下过单就**不能重复使用**。重复下单返回 `400`，错误信息为 `商户订单号 xxx 已存在, 请勿重复下单`；不会重复扣款，也**不会返回原订单信息**，需要原订单请调用[查询支付订单](#7-查询支付订单)。
 - 创建订阅订单：规则相同，重复下单同样返回 `400` 重复提示，不会创建新订阅。
-- 支付订单与订阅订单是两个独立的订单体系，**同一个 `trade_no` 不能同时用于支付和订阅**，请按业务分别编号。
+- 创建 Vault 订阅：规则相同，重复下单返回 `400 商户订单号 xxx 已存在, 请勿重复下单`。
+- 支付订单、订阅订单、Vault 订阅是**三个独立的订单体系**，**同一个 `trade_no` 不能跨体系使用**，请按业务分别编号。
 - 同一 `trade_no` 的两个请求**同时到达**时，后到的请求会等待前一个处理完（最多 5 秒）再判定；等待超时返回 `商户订单号 xxx 正在处理中, 请勿重复提交`，稍后用相同 `trade_no` 重试会得到「已存在」的提示，不会重复扣款。
 - 查询类接口天然幂等，可放心重试。
 
@@ -378,6 +380,9 @@ HTTP `403` 的响应体仍是标准 JSON，只是 `code` 为 `401`、`message` �
 | 创建订阅订单 | `POST /api/open/pay/subscription` | 返回订阅确认页 `subscribe_url`（推荐）与 PayPal 直连链接 `approve_url` |
 | 查询订阅订单 | `POST /api/open/pay/subscription/query` | 查询订阅详情与状态 |
 | 取消订阅 | `POST /api/open/pay/subscription/cancel` | 取消已成功订阅的订阅（仅 `ACTIVE`、`SUSPENDED` 可取消） |
+| 创建 Vault 订阅 | `POST /api/open/pay/vault/subscription` | 保存付款方式并由平台按期扣款的另一套订阅 |
+| 查询 Vault 订阅 | `POST /api/open/pay/vault/subscription/query` | 查询扣款进度、下次扣款时间与状态 |
+| 取消 Vault 订阅 | `POST /api/open/pay/vault/subscription/cancel` | 停止后续扣款，已保存的付款方式保留 |
 | 查询余额 | `POST /api/open/balance/query` | 查询指定币种的余额与冻结金额 |
 
 所有接口均需要 `X-API-KEY` 请求头与签名。请求示例中的 `{平台域名}` 请替换为平台分配的实际地址。
@@ -576,6 +581,8 @@ HTTP `403` 的响应体仍是标准 JSON，只是 `code` 为 `401`、`message` �
 > **每期金额、币种、订阅周期与总期数都由订阅产品配置决定，下单时不能修改。**
 > 按量（QUANTITY）、按量阶梯（VOLUME）、阶梯累计（TIERED）三种定价模型的产品，每期金额 = 产品定价规则 × `quantity`。
 > 请先与平台确认订阅产品编号与定价模型。
+>
+> **开启了 Vault 的套餐不能在本接口下单**，会返回 `400 套餐 xxx 仅支持 Vault 订阅接口, 请使用 /api/open/pay/vault/subscription`。
 
 ### 8.2 请求示例
 
@@ -760,7 +767,7 @@ HTTP `403` 的响应体仍是标准 JSON，只是 `code` 为 `401`、`message` �
 | `interval_count` | int | 每期跨越的周期数 |
 | `total_cycles` | int | 总期数，`0` 表示不限 |
 | `subscribed_cycles` | int | 已订阅（已扣款）期数，未扣款时为 `0` |
-| `status` | string | 订阅状态，见 [13.1](#131-订阅状态) |
+| `status` | string | 订阅状态，见 [14.1](#141-订阅状态) |
 | `subscribing` | boolean | 是否订阅中，等价于 `status == "ACTIVE"` |
 | `paypal_subscription_id` | string | Billing Agreement ID（`I-` 开头），订阅创建后即有 |
 | `payer_name` | string | 订阅人姓名，订阅生效后由 PayPal 带回 |
@@ -850,11 +857,126 @@ HTTP `403` 的响应体仍是标准 JSON，只是 `code` 为 `401`、`message` �
 
 ---
 
-## 11. 查询余额
+## 11. Vault 订阅
+
+与第 8 节的订阅是**两套相互独立的实现**，请勿混用同一 `trade_no`。
+
+| | Subscriptions API（第 8 节） | Vault 订阅（本节） |
+|---|---|---|
+| 扣款方 | PayPal 按计费计划自动扣 | **平台用保存的付款方式主动建单扣款** |
+| 会员延长 | PayPal 决定 | **平台扣款成功后延长** |
+| 定价 | 固定价 / 按量 / 阶梯 | **仅固定价** |
+| 用户确认 | 平台托管页或 PayPal 原生页 | `approve_url`（Orders 收银台） |
+
+### 11.1 创建 Vault 订阅订单
+
+`POST /api/open/pay/vault/subscription`
+
+| 字段 | 类型 | 必填 | 约束 | 说明 |
+|------|------|------|------|------|
+| `merchant_no` | string | 是 | 与 API Key 所属商户一致 | 商户编号 |
+| `trade_no` | string | 是 | ≤64 字符 | 商户订阅订单号，同一商户下唯一，幂等键 |
+| `product_no` | string | 是 | ≤32 字符 | Vault 套餐编号，必须开启 Vault 且为固定价 |
+| `member_name` | string | 是 | ≤64 字符 | 用户唯一标识，会员页与续费记录以它关联 |
+| `member_email` | string | 否 | ≤128 字符 | 用户邮箱 |
+| `notify_url` | string | 否 | ≤512 字符 | 订阅事件回调地址；不传时取 API Key 配置的代收回调地址 |
+| `return_url` | string | 否 | ≤512 字符 | 用户完成付款后的跳转地址；不传时跳到平台会员页 |
+| `version` | string | 否 | 不传按 `v1` 处理 | 接口版本 |
+| `timestamp` | string | 是 | 10 位或 13 位数字 | 时间戳 |
+| `sign` | string | 是 | — | 签名 |
+
+响应 `data.result`：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `platform_trace_no` | string | 平台订阅单号（`V` 开头） |
+| `trade_no` | string | 商户订阅订单号 |
+| `merchant_no` | string | 商户编号 |
+| `product_no` | string | 套餐编号 |
+| `currency` | string | 扣款币种 |
+| `amount` | string | 每期金额，两位小数 |
+| `interval_unit` | string | `DAY` / `WEEK` / `MONTH` / `YEAR` |
+| `interval_count` | int | 每期跨越的周期数 |
+| `total_cycles` | int | 总期数，`0` 表示不限 |
+| `order_time` | long | 下单时间，秒级时间戳 |
+| `approve_url` | string | **用户首次付款地址**，引导用户打开并完成支付 |
+| `membership_url` | string | **会员页地址**（含访问凭证），可直接交给用户长期查看、取消续费 |
+| `status` | string | 初始为 `PENDING` |
+
+注意事项：
+
+- 用户在 `approve_url` 完成首次付款后，PayPal 保存付款方式，订阅变为 `ACTIVE`，平台按周期扣款。
+- **未完成首次付款不会扣款**；超过 24 小时未付款的订阅会被平台自动关闭。
+- 重复提交相同 `trade_no` 返回 `400 商户订单号 xxx 已存在, 请勿重复下单`。
+- **`membership_url` 里的 `key` 是访问凭证，等同密码**：拿到链接的人都能查看订阅、取消续费、删除付款方式。
+  请按敏感数据保存（不要写日志、不要暴露在前端可被第三方读取的位置），通过站内信或邮件发给用户本人。
+  凭证无法重置，泄漏后请联系平台后台处理。
+- `approve_url` 是**一次性**付款链接：用户完成付款后该链接失效；若用户在 PayPal 取消，
+  可以重新打开同一条链接继续付款（订阅仍为 `PENDING`），也可以调用 11.1 用新的 `trade_no` 重新下单。
+- 用户首次付款成功后，后续扣款无需用户参与，全部由平台任务用保存的付款方式完成。
+
+### 11.2 查询 Vault 订阅
+
+`POST /api/open/pay/vault/subscription/query`
+
+请求参数：`merchant_no`（必填）、`platform_trace_no` / `trade_no`（至少一个）、`timestamp`、`sign`。
+
+响应在 11.1 基础字段外增加：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `product_name` | string | 套餐名称 |
+| `billed_cycles` | int | 已成功扣款期数 |
+| `subscribing` | boolean | 是否按期扣款中，等价于 `status == "ACTIVE"` |
+| `vault_saved` | boolean | 是否已保存付款方式 |
+| `member_name` / `member_email` | string | 用户标识与邮箱 |
+| `next_billing_time` | long | 下次扣款时间，秒级时间戳 |
+| `last_billing_time` | long | 最近扣款时间，秒级时间戳 |
+| `last_fail_reason` | string | 最近一次扣款失败原因，成功时为空 |
+| `membership_url` | string | 会员页地址 |
+
+Vault 订阅状态：
+
+| status | 说明 | 是否会继续扣款 |
+|--------|------|----------------|
+| `PENDING` | 已建单，等待用户首次付款 | 否 |
+| `ACTIVE` | 生效中，平台按期扣款 | 是 |
+| `PAYMENT_FAILED` | 连续扣款失败达到上限，等待用户更新付款方式 | 否 |
+| `CANCELLED` | 已取消续费 | 否 |
+| `EXPIRED` | 已扣满总期数 | 否 |
+
+#### 扣款失败后如何恢复
+
+连续扣款失败达到阈值（默认 3 次）后订阅转为 `PAYMENT_FAILED`，不再自动扣款。恢复方式：
+
+1. 把 `membership_url` 发给用户，用户在会员页点「Update payment method」重新授权一张卡；
+2. 用户付款成功后订阅立即恢复 `ACTIVE`，`failed_count` 归零，下一期按原周期继续扣款。
+
+> 平台不会自动把 `PAYMENT_FAILED` 改成其它状态，也不会自动重试需要换卡的订阅。
+
+### 11.3 取消 Vault 订阅
+
+`POST /api/open/pay/vault/subscription/cancel`
+
+请求参数与查询一致。取消后停止后续扣款、`next_billing_time` 置空，**已保存的付款方式保留**（用户以后可复用）。
+响应与 11.2 一致，`status` 为 `CANCELLED`。
+
+### 11.4 Vault 订阅的异步通知
+
+订阅事件会推送到 `notify_url`，事件类型与报文与第 8.6 节一致，额外说明：
+
+- `SUBSCRIPTION.ACTIVATED`：用户首次付款成功、付款方式已保存；
+- `SUBSCRIPTION.RENEWAL`：每成功扣款一期推一次，`cycle` 为该期期数（首期由 `ACTIVATED` 覆盖）；
+- `SUBSCRIPTION.PAYMENT_FAILED`：扣款失败次数增加；
+- `SUBSCRIPTION.CANCELLED` / `SUBSCRIPTION.EXPIRED`：取消 / 扣满到期。
+
+---
+
+## 12. 查询余额
 
 `POST /api/open/balance/query`
 
-### 11.1 请求参数
+### 12.1 请求参数
 
 | 字段 | 类型 | 必填 | 约束 | 说明 |
 |------|------|------|------|------|
@@ -865,7 +987,7 @@ HTTP `403` 的响应体仍是标准 JSON，只是 `code` 为 `401`、`message` �
 
 > 查询余额只要求币种存在，不要求该币种处于启用状态，方便停用币种后仍能对账。未初始化的币种按 `0` 返回。
 
-### 11.2 请求示例
+### 12.2 请求示例
 
 ```json
 {
@@ -876,7 +998,7 @@ HTTP `403` 的响应体仍是标准 JSON，只是 `code` 为 `401`、`message` �
 }
 ```
 
-### 11.3 响应参数（`data.result`）
+### 12.3 响应参数（`data.result`）
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
@@ -888,7 +1010,7 @@ HTTP `403` 的响应体仍是标准 JSON，只是 `code` 为 `401`、`message` �
 
 > 可用余额 = `balance` - `freeze`，由商户自行计算。
 
-### 11.4 响应示例
+### 12.4 响应示例
 
 ```json
 {
@@ -909,14 +1031,15 @@ HTTP `403` 的响应体仍是标准 JSON，只是 `code` 为 `401`、`message` �
 
 ---
 
-## 12. 异步通知
+## 13. 异步通知
 
 支付订单进入终态（支付成功 `success` / 支付失败 `failed`）后，平台会向订单的 `notify_url`（未传时取 API Key 上配置的代收回调地址）发送 **HTTP POST**，`Content-Type: application/json; charset=utf-8`。
 
 > 本节只讲**支付订单**的通知。订阅订单的通知（订阅生效、续订、取消、到期、扣款失败）报文不同，
-> 见 [8.6 订阅异步通知](#86-订阅异步通知)；两类通知共用同一个发送与重试机制。
+> 见 [8.6 订阅异步通知](#86-订阅异步通知)；Vault 订阅见 [11.4](#114-vault-订阅的异步通知)；
+> 三类通知共用同一个发送与重试机制。
 
-### 12.1 通知报文
+### 13.1 通知报文
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
@@ -931,7 +1054,7 @@ HTTP `403` 的响应体仍是标准 JSON，只是 `code` 为 `401`、`message` �
 | `status` | string | `success` / `failed` |
 | `sign` | string | 签名，算法与请求签名完全一致（对同样的待签串做 HMAC-SHA256，apiSecret 为密钥，大写十六进制） |
 
-### 12.2 通知示例
+### 13.2 通知示例
 
 ```json
 {
@@ -957,14 +1080,14 @@ amount=100.00&currency=USD&extra=order-extra-001&merchant_no=M10001&order_time=1
 对该串用 apiSecret 做 HMAC-SHA256、转大写十六进制，应得到通知报文里的 `sign`（上例为
 `F1A0DB5AEC657CDA8152D79184D5D187AE501F4EE589903A76E7DEF0588D4E9D`）。
 
-### 12.3 商户应答与重试
+### 13.3 商户应答与重试
 
 - 商户收到通知后，请校验签名并**返回 HTTP 2xx**（建议返回纯文本 `success`），平台据此判定通知成功。
 - 非 2xx 或请求异常视为失败，平台自动重试：首次立即发送，失败后分别在 **1、5、10、30 分钟**后重试，共最多 **5 次**；仍失败则停止重试，可在平台后台对该订单手动补发。
 - 通知存在**重复投递**的可能（例如平台未收到应答但商户已处理），请以 `platform_trace_no` / `trade_no` 做幂等处理。
 - 商户处理逻辑请尽快完成，建议先落库再返回应答，避免超时导致重试。
 
-### 12.4 通知与查询的关系
+### 13.4 通知与查询的关系
 
 - 通知是**结果推送**，查询接口是**最终依据**：商户漏收通知时，请主动调用[查询支付订单](#7-查询支付订单)对账。
 - 通知中的 `status` 与查询接口的 `status` 取值一致，使用同一套判断逻辑。
@@ -972,9 +1095,9 @@ amount=100.00&currency=USD&extra=order-extra-001&merchant_no=M10001&order_time=1
 
 ---
 
-## 13. 状态枚举与格式约定
+## 14. 状态枚举与格式约定
 
-### 13.1 订阅状态
+### 14.1 订阅状态
 
 | status | 说明 | 是否可取消 |
 |--------|------|-----------|
@@ -985,8 +1108,11 @@ amount=100.00&currency=USD&extra=order-extra-001&merchant_no=M10001&order_time=1
 | `EXPIRED` | 已到期（已扣满总期数） | 否（已到期） |
 
 > 判断"订阅成功"请用 `status == "ACTIVE"`（即 `subscribing == true`）；取消请见[第 10 节](#10-取消订阅)。
+>
+> 上表是 Subscriptions API 那套订阅的状态（第 8~10 节）。**Vault 订阅**（第 11 节）另有
+> `PENDING` / `PAYMENT_FAILED` 两个状态，完整枚举见 [11.2](#112-查询-vault-订阅)，两者不要混用。
 
-### 13.2 订单状态
+### 14.2 订单状态
 
 | status | 说明 |
 |--------|------|
@@ -994,7 +1120,7 @@ amount=100.00&currency=USD&extra=order-extra-001&merchant_no=M10001&order_time=1
 | `success` | 支付成功 |
 | `failed` | 支付失败：用户取消、PayPal 订单作废，或 72 小时内未完成支付自动关闭 |
 
-### 13.3 金额与时间格式
+### 14.3 金额与时间格式
 
 | 项目 | 格式 | 示例 |
 |------|------|------|
@@ -1008,7 +1134,7 @@ amount=100.00&currency=USD&extra=order-extra-001&merchant_no=M10001&order_time=1
 
 ---
 
-## 14. 常见问题排查
+## 15. 常见问题排查
 
 | 现象 | 排查方向 |
 |------|----------|
