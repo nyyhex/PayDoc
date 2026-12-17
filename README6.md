@@ -78,7 +78,7 @@ X-API-KEY: 你的 apiKey
 1. **API Key 白名单**（推荐）：在 API Key 上配置 `whiteIp`，多个 IP 用英文逗号分隔，**精确匹配、不会自动去空格**，所以请写成 `1.1.1.1,2.2.2.2`（逗号后不要带空格）。未配置表示不限制。
    - 校验失败返回：`[实际IP] not in white ips, please add it`
 2. **商户账号 API IP 白名单**：在商户账号上配置的 IP 列表，为空表示不限制，配置 `*` 表示任意 IP。
-   - 校验失败返回：`该IP: 实际IP 无权使用api`
+   - 校验失败返回：`IP 实际IP is not allowed to use the API`
 
 平台获取客户端 IP 的规则：优先取 `X-Forwarded-For` 的**第一个**地址，取不到时取连接的远端地址。
 
@@ -264,7 +264,7 @@ curl -X POST '/api/open/balance/query' \
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `code` | int | 业务状态码，`200` 表示成功，其余为失败 |
-| `message` | String | 成功时固定为 `success`；失败时为具体原因（中文业务提示或英文鉴权提示） |
+| `message` | String | 成功时固定为 `success`；失败时为英文错误提示 |
 | `tm` | long | 平台服务器时间，秒级时间戳 |
 | `data` | Object | 仅成功时返回；业务数据在 `data.result` 中；失败时整个 `data` 不返回 |
 | `data.result` | Object | 各接口的具体返回，见第 4 节 |
@@ -282,15 +282,15 @@ curl -X POST '/api/open/balance/query' \
 | `200` | `success` | 成功 | 解析 `data.result` |
 | `400` | 具体原因 | 参数校验失败或业务校验失败 | 按 `message` 修正后重试；下单类错误修正前重复提交不会产生新订单 |
 | `401` | 具体原因 | API Key、IP 白名单或签名校验失败 | 检查 `X-API-KEY`、IP 白名单、签名算法与密钥 |
-| `500` | `系统繁忙` | 平台内部异常 | 稍后重试；**下单类接口请先用查询接口确认订单是否存在**，避免重复下单 |
+| `500` | `System busy, please try again later` | 平台内部异常 | 稍后重试；**下单类接口请先用查询接口确认订单是否存在**，避免重复下单 |
 
 `400` 中包含少量平台内部异常映射，例如：
 
 | message | 触发场景 |
 | --- | --- |
-| `请求体格式不正确, 请传入合法的 JSON` | 请求体不是合法 JSON（如多传了逗号、使用了单引号） |
-| `数据已经存在` | 并发重复提交同一 `trade_no`，被数据库唯一索引拦截；请用查询接口确认订单结果 |
-| `请求参数不能为空` | 请求体为空（未携带任何参数） |
+| `Invalid request body, please pass valid JSON` | 请求体不是合法 JSON（如多传了逗号、使用了单引号） |
+| `Data already exists` | 并发重复提交同一 `trade_no`，被数据库唯一索引拦截；请用查询接口确认订单结果 |
+| `Request parameters cannot be empty` | 请求体为空（未携带任何参数） |
 
 ---
 
@@ -781,110 +781,113 @@ curl -X POST '/api/open/balance/query' \
 | `Request body is required` | 请求体为空，或不是合法的 JSON 对象 |
 | `Sign is required` | 既没有 `X-SIGN` 请求头，请求体里也没有 `sign` |
 | `Sign is invalid` | 签名与平台计算结果不一致 |
-| `该IP: {ip} 无权使用api` | 商户账号配置了 API IP 白名单，当前 IP 不在其中 |
-| `用户不存在或已被禁用` | 未能建立调用会话（未通过 API Key 调用） |
+| `IP {ip} is not allowed to use the API` | 商户账号配置了 API IP 白名单，当前 IP 不在其中 |
+| `User does not exist or is disabled` | 未能建立调用会话（未通过 API Key 调用） |
 
 ### A.2 公共参数（400）
 
 | 提示信息 | 触发条件 |
 | --- | --- |
-| `请求参数不能为空` | 请求体为空 |
-| `接口未授权, 请通过 API Key 调用` | 未通过 API Key 建立会话 |
-| `该接口仅支持通过 API Key 调用` | 使用了非 API Key 的会话调用开放接口 |
-| `商户 {x} 不存在或已停用` | API Key 所属商户已被停用或删除 |
-| `商户编号 merchant_no 不能为空` | 未传 `merchant_no` |
-| `商户编号 merchant_no {x} 与 API Key 对应的商户 {y} 不一致` | 传了别人的商户编号 |
-| `版本号 version 不正确: {x}, 目前只支持 v1` | `version` 不是 `v1` |
-| `商户订单号 trade_no 不能为空` | 未传 `trade_no` |
-| `商户订单号 trade_no长度不能超过64个字符, 当前为 {n}个字符` | `trade_no` 超长 |
-| `订单金额 amount 不能为空` | 未传 `amount` |
-| `订单金额 amount 格式不正确: {x}, 请按 100.00 的格式传递` | 金额不是合法数字 |
-| `订单金额 amount 必须大于0, 当前为 {x}` | 金额 ≤ 0 |
-| `订单金额 amount 只支持整数, 当前为 {x}, 请按 100.00 的格式传递` | 支付金额带小数（如 `100.5`） |
-| `订单金额 amount 最多支持2位小数, 当前为 {x}` | 代付金额超过 2 位小数 |
-| `币种 currency 不能为空` | 未传 `currency` |
-| `币种代码长度不能超过16个字符, 当前为 {n}个字符` | 币种代码超长 |
-| `币种不存在: {x}` | 币种代码与平台配置不一致（区分大小写） |
-| `币种 {x} 已停用, 暂不可用` | 币种已停用（下单接口校验） |
-| `产品编号 product_no长度不能超过32个字符, 当前为 {n}个字符` | `product_no` 超长 |
-| `产品编号 product_no 只能包含字母、数字、下划线和中划线, 当前为 {x}` | `product_no` 含非法字符 |
-| `异步回调地址 notify_url 不能为空, 且本次调用使用的 API Key 未配置代收回调地址 depositCallbackUrl, 请先在 API Key 配置中补全后再下单` | 未传 `notify_url`，API Key 也没配置代收回调地址 |
-| `异步回调地址 notify_url 不能为空, 且本次调用使用的 API Key 未配置代付回调地址 payoutCallbackUrl, 请先在 API Key 配置中补全后再下单` | 同上，代付场景 |
-| `异步回调地址 notify_url长度不能超过512个字符, 当前为 {n}个字符` | 商户传入的 `notify_url` 超长 |
-| `异步回调地址 notify_url 必须以 http:// 或 https:// 开头, 当前为 {x}` | 协议不是 http/https |
-| `异步回调地址 notify_url 格式不正确: {x}` | URL 无法解析或无 host |
-| `支付成功跳转地址 return_url长度不能超过512个字符, 当前为 {n}个字符` | `return_url` 超长 |
-| `支付成功跳转地址 return_url 必须以 http:// 或 https:// 开头, 当前为 {x}` | 同上 |
-| `透传参数 extra长度不能超过255个字符, 当前为 {n}个字符` | `extra` 超长 |
-| `用户唯一标识 member_name 不能为空` | 未传 `member_name` |
-| `用户唯一标识 member_name长度不能超过64个字符, 当前为 {n}个字符` | `member_name` 超长 |
-| `用户身份证 identity_no长度不能超过64个字符, 当前为 {n}个字符` | `identity_no` 超长 |
-| `时间戳 timestamp 不能为空` | 未传 `timestamp` |
-| `时间戳 timestamp 不正确: {x}, 请传10位(秒)或13位(毫秒)时间戳` | 时间戳位数不对 |
-| `时间戳 timestamp 已过期: {x}, 与服务器时间相差 {n} 秒, 允许误差5分钟` | 与服务器时间相差超过 5 分钟 |
+| `Request parameters cannot be empty` | 请求体为空 |
+| `Unauthorized, please call with an API Key` | 未通过 API Key 建立会话 |
+| `This endpoint only supports API Key calls` | 使用了非 API Key 的会话调用开放接口 |
+| `Merchant {x} does not exist or is disabled` | API Key 所属商户已被停用或删除 |
+| `Merchant {x} has no available settlement rule configured (current: {y}), cannot place order; please configure a settlement rule for this merchant in the merchant list first, available values: {options}` | 商户未配置可用的结算规则，无法下单 |
+| `merchant_no is required` | 未传 `merchant_no` |
+| `merchant_no {x} does not match the merchant {y} bound to the API Key` | 传了别人的商户编号 |
+| `Invalid version: {x}, only v1 is supported` | `version` 不是 `v1` |
+| `trade_no is required` | 未传 `trade_no` |
+| `trade_no length must not exceed 64 characters, current length is {n}` | `trade_no` 超长 |
+| `amount is required` | 未传 `amount` |
+| `Invalid amount: {x}, please use a format like 100.00` | 金额不是合法数字 |
+| `amount must be greater than 0, current: {x}` | 金额 ≤ 0 |
+| `amount only supports integers, current: {x}, please use a format like 100.00` | 支付金额带小数（如 `100.5`） |
+| `amount supports at most 2 decimal places, current: {x}` | 代付金额超过 2 位小数 |
+| `currency is required` | 未传 `currency` |
+| `currency code length must not exceed 16 characters, current length is {n}` | 币种代码超长 |
+| `Currency not found: {x}` | 币种代码与平台配置不一致（区分大小写） |
+| `Currency {x} is disabled and unavailable` | 币种已停用（下单接口校验） |
+| `product_no length must not exceed 32 characters, current length is {n}` | `product_no` 超长 |
+| `product_no can only contain letters, digits, underscores and hyphens, current: {x}` | `product_no` 含非法字符 |
+| `notify_url is required and the API Key used in this call has no depositCallbackUrl configured, please configure it in API Key settings before ordering` | 未传 `notify_url`，API Key 也没配置代收回调地址 |
+| `notify_url is required and the API Key used in this call has no payoutCallbackUrl configured, please configure it in API Key settings before ordering` | 同上，代付场景 |
+| `notify_url length must not exceed 512 characters, current length is {n}` | 商户传入的 `notify_url` 超长 |
+| `notify_url must start with http:// or https://, current: {x}` | 协议不是 http/https |
+| `Invalid notify_url: {x}` | URL 无法解析或无 host |
+| `return_url length must not exceed 512 characters, current length is {n}` | `return_url` 超长 |
+| `return_url must start with http:// or https://, current: {x}` | 同上 |
+| `Invalid return_url: {x}` | `return_url` 无法解析或无 host |
+| `extra length must not exceed 255 characters, current length is {n}` | `extra` 超长 |
+| `member_name is required` | 未传 `member_name` |
+| `member_name length must not exceed 64 characters, current length is {n}` | `member_name` 超长 |
+| `identity_no length must not exceed 64 characters, current length is {n}` | `identity_no` 超长 |
+| `timestamp is required` | 未传 `timestamp` |
+| `Invalid timestamp: {x}, please pass a 10-digit (seconds) or 13-digit (milliseconds) timestamp` | 时间戳位数不对 |
+| `Timestamp expired: {x}, differs from server time by {n} seconds, allowed tolerance is 5 minutes` | 与服务器时间相差超过 5 分钟 |
 
-> 当 `notify_url` 未传而使用 API Key 配置的地址时，校验失败提示中的字段名会变为 `API Key 配置的代收回调地址` / `API Key 配置的代付回调地址`，且长度上限为 **255**（数据库列宽），此时提示为 `API Key 配置的代收回调地址长度不能超过255个字符, 当前为 {n}个字符`。
+> 当 `notify_url` 未传而使用 API Key 配置的地址时，校验失败提示中的字段名会变为 `API Key configured depositCallbackUrl` / `API Key configured payoutCallbackUrl`，且长度上限为 **255**（数据库列宽），此时提示为 `{label} length must not exceed 255 characters, current length is {n}`。
 >
-> 代付场景下上述提示中的“支付”“支付产品”“支付通道”会相应变为“代付”“代付产品”“代付通道”。
+> 代付场景下上述提示中的 `payment` 会相应变为 `payout`。
 
 ### A.3 代付专属参数（400）
 
 | 提示信息 | 触发条件 |
 | --- | --- |
-| `银行账户 account 不能为空` | 未传 `account` |
-| `银行账户 account长度不能超过64个字符, 当前为 {n}个字符` | `account` 超长 |
-| `账户类型 account_type 不能为空, 目前只支持 Bank(银行账户)` | 未传 `account_type` |
-| `账户类型 account_type 不正确: {x}, 目前只支持 Bank(银行账户)` | `account_type` 不是 `Bank` |
-| `收款人姓名 payee 不能为空` | 未传 `payee` |
-| `收款人姓名 payee长度不能超过128个字符, 当前为 {n}个字符` | `payee` 超长 |
-| `银行名称 bank 不能为空(账户类型为 Bank 时必传)` | `account_type=Bank` 但未传 `bank` |
-| `银行名称 bank 长度不能超过128个字符, 当前为 {n}个字符` | `bank` 超长 |
-| `银行分行名称 bank_branch长度不能超过128个字符, 当前为 {n}个字符` | `bank_branch` 超长 |
-| `银行编码 bank_code 不能为空, 币种 VND 时必须传, 银行编号请联系运营获取` | 币种为 VND 但未传 `bank_code` |
-| `银行编码 bank_code 长度不能超过32个字符, 当前为 {n}个字符` | `bank_code` 超长 |
-| `备注 remark长度不能超过255个字符, 当前为 {n}个字符` | `remark` 超长 |
+| `account is required` | 未传 `account` |
+| `account length must not exceed 64 characters, current length is {n}` | `account` 超长 |
+| `account_type is required, currently only Bank (bank account) is supported` | 未传 `account_type` |
+| `Invalid account_type: {x}, currently only Bank (bank account) is supported` | `account_type` 不是 `Bank` |
+| `payee is required` | 未传 `payee` |
+| `payee length must not exceed 128 characters, current length is {n}` | `payee` 超长 |
+| `bank is required when account_type is Bank` | `account_type=Bank` 但未传 `bank` |
+| `bank length must not exceed 128 characters, current length is {n}` | `bank` 超长 |
+| `bank_branch length must not exceed 128 characters, current length is {n}` | `bank_branch` 超长 |
+| `bank_code is required for currency VND, please contact operations to get the bank code` | 币种为 VND 但未传 `bank_code` |
+| `bank_code length must not exceed 32 characters, current length is {n}` | `bank_code` 超长 |
+| `remark length must not exceed 255 characters, current length is {n}` | `remark` 超长 |
 
 ### A.4 下单业务校验（400）
 
 | 提示信息 | 触发条件 |
 | --- | --- |
-| `商户订单号 {x} 已存在, 对应的平台订单号为 {y}, 状态为 {z}; 如需重新下单请更换商户订单号` | `trade_no` 重复（支付与代付共用） |
-| `生成平台订单号失败, 请稍后重试` | 平台订单号多次冲突，重试即可 |
-| `产品编号 product_no {x} 不存在, 请确认产品编号` | 指定了不存在的产品 |
-| `产品编号 product_no {x} 是代付产品, 不能用于支付业务` | 支付下单用了代付产品 |
-| `产品编号 product_no {x} 是支付产品, 不能用于代付业务` | 代付下单用了支付产品 |
-| `产品编号 product_no {x} 已停用, 暂不可用` | 产品已停用 |
-| `产品编号 product_no {x} 的币种为 {a}, 与请求币种 {b} 不一致` | 产品币种与请求币种不符 |
-| `商户 {m} 未配置产品 {产品名}({产品编号}) 的费率, 请联系管理员` | 商户未开通该产品的费率 |
-| `产品 {产品名}({产品编号}) 暂无可用支付通道(支付通道未启用或支付范围不包含金额 {amt}), 请联系管理员` | 产品下无可用通道，或金额不在通道范围内 |
-| `币种 {x} 暂未配置可用的支付产品, 请联系管理员` | 该币种没有可用产品（代付为“代付产品”） |
-| `未匹配到可用的支付通道: 商户 {m}, 币种 {c}, 金额 {amt}; 商户未配置费率的支付产品: {产品列表}; 无可用支付通道(支付通道未启用或支付范围不包含该金额)的支付产品: {产品列表}` | 未指定产品且所有候选产品都不可用；后两段只在对应列表非空时出现，产品列表以 `、` 分隔 |
-| `通道 {通道名} 支付请求异常, 平台订单号 {no}, 原因: {err}` | 通道调用抛异常，订单已置为失败 |
-| `通道 {通道名} 支付请求失败, 平台订单号 {no}, 原因: {reason}` | 通道明确返回失败，订单已置为失败 |
-| `通道 {通道名} 代付请求异常, 平台订单号 {no}, 原因: {err}` | 同上，代付场景 |
-| `通道 {通道名} 代付请求失败, 平台订单号 {no}, 原因: {reason}` | 同上，代付场景 |
-| `商户 {m} 余额不足: 币种 {c} 的当前余额为 {b}, 冻结金额为 {f}, 可用余额为 {av}, 本笔代付需冻结 {need}(代付金额 {a} + 手续费 {fee})` | 代付可用余额不足，订单已置为失败 |
+| `Duplicate trade_no {x}, existing platform order is {y}, status: {z}; please use a different trade_no to place a new order` | `trade_no` 重复（支付与代付共用） |
+| `Failed to generate platform order number, please try again later` | 平台订单号多次冲突，重试即可 |
+| `product_no {x} not found, please check the product number` | 指定了不存在的产品 |
+| `product_no {x} is a payout product, cannot be used for payment business` | 支付下单用了代付产品 |
+| `product_no {x} is a payment product, cannot be used for payout business` | 代付下单用了支付产品 |
+| `product_no {x} is disabled and unavailable` | 产品已停用 |
+| `product_no {x} currency is {a}, which does not match requested currency {b}` | 产品币种与请求币种不符 |
+| `Merchant {m} has no fee rate configured for product {产品名}({产品编号}), please contact administrator` | 商户未开通该产品的费率 |
+| `Product {产品名}({产品编号}) has no available payment channel (payment channel disabled or payment range does not cover amount {amt}), please contact administrator` | 产品下无可用通道，或金额不在通道范围内 |
+| `Currency {x} has no available payment product configured, please contact administrator` | 该币种没有可用产品（代付为 `payout product`） |
+| `Merchant {m} has no payment product configured under currency {c}; cannot match without product_no, please contact administrator` | 未指定产品且该商户在该币种下未配置任何可用产品 |
+| `{reason}`（例如 `997:param wrong invalid ifsc`） | 通道明确返回失败：只返回错误码与错误信息，格式为 `<错误码>:<错误信息>`；通道名、平台订单号、原始报文等只写日志。订单已置为 `failed` |
+| `{err}` | 通道调用抛异常，返回异常原因；通道名与平台订单号只写日志。订单已置为 `failed` |
+| `{err}`（代付场景） | 同上，代付场景，同时解冻下单时冻结的余额 |
+| `Merchant {m} insufficient balance: currency {c} current balance {b}, frozen {f}, available {av}, this payout requires freezing {need} (payout amount {a} + fee {fee})` | 代付可用余额不足，订单已置为失败 |
+| `Payout order {no} freeze amount must be greater than 0, current: {x}` | 代付冻结金额异常 |
+| `Payout balance freeze failed: {err}` | 代付余额冻结失败 |
 
-> 通道调用失败时，订单已被置为 `failed`。拿到这类错误后请用查询接口确认最终状态，不要直接用相同 `trade_no` 重试（会提示“商户订单号已存在”）。
+> 通道调用失败时，订单已被置为 `failed`。拿到这类错误后请用查询接口确认最终状态，不要直接用相同 `trade_no` 重试（会提示 `Duplicate trade_no`）。
 
 ### A.5 查询业务校验（400）
 
 | 提示信息 | 触发条件 |
 | --- | --- |
-| `订单不存在: 商户 {m} 下没有商户订单号 {no} 的订单` | 该商户下查不到该订单号 |
-| `订单 {no} 是代付订单, 不能通过支付订单查询接口查询` | 用支付查询接口查代付单 |
-| `订单 {no} 是支付订单, 不能通过代付订单查询接口查询` | 用代付查询接口查支付单 |
-| `币种 currency {x} 与订单 {no} 的币种 {y} 不一致` | 查询币种与订单币种不一致 |
-| `币种不存在: {x}` | 余额查询时币种不在配置中 |
+| `Order not found: merchant {m} has no order with trade_no {no}` | 该商户下查不到该订单号 |
+| `Order {no} is a payout order, cannot be queried through payment query API` | 用支付查询接口查代付单 |
+| `Order {no} is a payment order, cannot be queried through payout query API` | 用代付查询接口查支付单 |
+| `currency {x} does not match order {no} currency {y}` | 查询币种与订单币种不一致 |
+| `Currency not found: {x}` | 余额查询时币种不在配置中 |
 
 ### A.6 系统与框架异常
 
 | code | 提示信息 | 触发条件 |
 | --- | --- | --- |
-| 400 | `请求体格式不正确, 请传入合法的 JSON` | 请求体 JSON 语法错误 |
-| 400 | `数据已经存在` | 并发插入触发唯一索引（通常是同一 `trade_no` 并发提交） |
+| 400 | `Invalid request body, please pass valid JSON` | 请求体 JSON 语法错误 |
+| 400 | `Data already exists` | 并发插入触发唯一索引（通常是同一 `trade_no` 并发提交） |
 | 400 | `error` | 内部状态异常 |
-| 500 | `系统繁忙` | 未预期的内部异常 |
+| 500 | `System busy, please try again later` | 未预期的内部异常 |
 
 ---
 
