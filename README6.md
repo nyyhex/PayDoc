@@ -424,6 +424,7 @@ curl -X POST '/api/open/balance/query' \
 | `currency` | String | 币种 |
 | `status` | String | 订单状态：`pending` / `success` / `failed` |
 | `success_time` | long | 订单成功时间，秒级时间戳；**未成功时为 `0`** |
+| `utr` | String | 支付 UTR；订单没有 UTR 时为空串 `""` |
 
 #### 返回示例
 
@@ -440,7 +441,8 @@ curl -X POST '/api/open/balance/query' \
       "amount": "100.00",
       "currency": "VND",
       "status": "success",
-      "success_time": 1788889999
+      "success_time": 1788889999,
+      "utr": "635079115799"
     }
   }
 }
@@ -565,6 +567,7 @@ curl -X POST '/api/open/balance/query' \
 | `currency` | String | 币种 |
 | `status` | String | 订单状态：`pending` / `success` / `failed` |
 | `success_time` | long | 代付成功时间，秒级时间戳；未成功时为 `0` |
+| `utr` | String | 支付 UTR；订单没有 UTR 时为空串 `""` |
 
 #### 返回示例
 
@@ -581,7 +584,8 @@ curl -X POST '/api/open/balance/query' \
       "amount": "500.00",
       "currency": "VND",
       "status": "failed",
-      "success_time": 0
+      "success_time": 0,
+      "utr": ""
     }
   }
 }
@@ -681,6 +685,7 @@ curl -X POST '/api/open/balance/query' \
 | `order_time` | String | 下单时间，**秒级时间戳字符串**（注意与接口返回中的 number 类型不同） |
 | `extra` | String | 透传参数，未传时为空串 |
 | `status` | String | `success` 或 `failed` |
+| `utr` | String | 支付 UTR，订单没有时为空串 `""`；非空时参与签名 |
 | `fee` | String | **仅代付订单**：手续费，去掉末尾 0 |
 | `msg` | String | **仅代付订单**：失败原因，成功时为空串 |
 | `sign` | String | 签名 |
@@ -700,7 +705,8 @@ curl -X POST '/api/open/balance/query' \
   "order_time": "1788888888",
   "extra": "uid=u1001",
   "status": "success",
-  "sign": "E0850F967C59061CE411EB0DD8B05EC7"
+  "utr": "635079115799",
+  "sign": "B448A07126DD433C842531E6B3A38B26"
 }
 ```
 
@@ -719,6 +725,7 @@ curl -X POST '/api/open/balance/query' \
   "order_time": "1788888888",
   "extra": "uid=u1001",
   "status": "failed",
+  "utr": "",
   "fee": "0.6",
   "msg": "bank account not found",
   "sign": "..."
