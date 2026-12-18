@@ -8,7 +8,7 @@
 本文档对应 `OpenApiController`（`/api/open/*`），供商户/渠道方以 API Key 方式接入：钱包列表、OTP 收发、
 收款地址查询、账单查询、钱包绑定/解绑、银行列表、余额查询、代付、补单。
 
-接口覆盖的钱包：Mobikwik / PhonePe / PhonePe Pay / Paytm / BharatPe / Amazon Pay / Airtel / Freecharge、Yape（秘鲁）以及 Easypaisa（巴基斯坦）。
+接口覆盖的钱包：Mobikwik / PhonePe / PhonePe Pay / Paytm / BharatPe / Amazon Pay / Airtel / Freecharge、Yape（秘鲁）、Easypaisa / JazzCash（巴基斯坦）以及 Altoken（玻利维亚）。
 
 ---
 
@@ -238,10 +238,10 @@ curl -X POST 'https://<host>/api/open/saasGetBal' \
 | 分类 | typeCode |
 | --- | --- |
 | OTP 类（`otpType`） | `mobikwikotp_v2`、`mobikwikotp`、`phonepebusiness`、`paytmbusiness`、`paytmbusinessotp`、`amazonpay`、`airtel`、`freecharge`、`phonepeotp`、`bharotp`、`yapeotp`、`navi` |
-| 应用类（`appType`） | `mobikwik`、`phonepe`、`phonepepay`、`paytm`、`bhar`、`mobikwik_wallet_auto_buy`、`yape`、`easypaisa`、`jazzcash` |
+| 应用类（`appType`） | `mobikwik`、`phonepe`、`phonepepay`、`paytm`、`bhar`、`mobikwik_wallet_auto_buy`、`yape`、`easypaisa`、`jazzcash`、`altoken` |
 
-- 支持代收（`sell`）：`bhar`、`paytm`、`phonepe`、`phonepepay`、`easypaisa`、`freecharge`、`mobikwik`、`mobikwikotp_v2`、`mobikwikotp`、`airtel`、`amazonpay`、`phonepebusiness`、`paytmbusiness`、`paytmbusinessotp`、`phonepeotp`、`bharotp`、`mobikwik_wallet_auto_buy`、`yape`、`yapeotp`、`navi`、`jazzcash`
-- 支持代付（`buy`）：`paytm`、`phonepe`、`phonepepay`、`easypaisa`、`mobikwik`、`mobikwikotp`、`amazonpay`、`mobikwikotp_v2`、`freecharge`、`phonepeotp`、`mobikwik_wallet_auto_buy`、`yape`、`yapeotp`、`jazzcash`
+- 支持代收（`sell`）：`bhar`、`paytm`、`phonepe`、`phonepepay`、`easypaisa`、`freecharge`、`mobikwik`、`mobikwikotp_v2`、`mobikwikotp`、`airtel`、`amazonpay`、`phonepebusiness`、`paytmbusiness`、`paytmbusinessotp`、`phonepeotp`、`bharotp`、`mobikwik_wallet_auto_buy`、`yape`、`yapeotp`、`navi`、`jazzcash`、`altoken`
+- 支持代付（`buy`）：`paytm`、`phonepe`、`phonepepay`、`easypaisa`、`mobikwik`、`mobikwikotp`、`amazonpay`、`mobikwikotp_v2`、`freecharge`、`phonepeotp`、`mobikwik_wallet_auto_buy`、`yape`、`yapeotp`、`jazzcash`、`altoken`
 
 > `phonepe` 与 `phonepepay` 是同一套 PhonePe 应用接口的两种账号类型：`phonepepay` 走 PIN 校验绑定，
 > 支持余额查询与代付，需要先调 `3.6 查询银行列表` 拿到 `bankAccountId` / `vpa` 再绑定；
@@ -295,6 +295,23 @@ curl -X POST 'https://<host>/api/open/saasGetBal' \
 > `yape` 与 `yapeotp` 是同一钱包（Yape，秘鲁）的两种接入方式：`yape` 走 `saasBindApp` 绑定，
 > `yapeotp` 走 `saasOtpSend` + `saasOtpVerity`（设备绑定 + 人脸 + 短信验证码），
 > 绑定完成后的余额、账单、收款地址、代付、头像接口完全一致，详见 2.7。
+
+> `altoken`（Altoken，玻利维亚）是 App 类钱包：`appToken` 由改包 App 上报（保存设备档案等账号数据），
+> 登录 PIN **不放在 appToken 中**，由绑定接口 `saasBindApp` 的 `pin` 字段提交并在绑定成功后保存到账号。
+> 币种为 `Bs`；对外手机号为 8 位本地号，支持 `+591` / `591` / `00591` 前缀，归一后取后 8 位。
+> - 人脸验证：支付能力需要先调 `verifyFace`。人脸照片统一通过 `3.2 上传头像`（`typeCode=altoken`）上传，
+>   保存在服务端 `resBak/altokenpic/{手机号}.jpg`（与 Yape 的 `yapepic` 分开）；绑定时服务端自动读取该照片调用
+>   `verifyFace` 启用支付能力，返回的新 session 会被保存。
+> - 绑定：`saasBindApp` 必传 `pin`（登录 PIN）；服务端用手机号 + PIN + appToken 中的设备档案调 `makeSession` + `login`。
+>   session 过期（`-50301`/`-50300`）自动 `login` 刷新后重试；session 无效（`-50200`）用账号保存的 PIN 重新
+>   `makeSession` + `login` 后重试一次。
+> - 余额：`/saasGetBal` 读取 `data.clientAccountInfo.availableBalance`，币种 `Bs`。
+> - 收款地址：`/saasVpa` 优先返回账户展示号（`accountCodeDisplay`），没有时回退账号手机号。
+> - 银行列表：`/saasAppBankList` 调网关 `getBanks`，返回项 `accountId` 即银行代码、`bankName` 即银行名称。
+> - 代付：`/saasPay` 仅支持 `payType=bank`；`ifsc` 传银行代码，`bankName` 可传，未传时按 `ifsc` 从银行列表解析；
+>   服务端先调 `validateAccount` 取收款户名与账户 GUID 再调 `transferBank`，返回 `voucher` 作为 `txnId`。
+> - 账单：`/saasGetTrans` 分页拉取 `getMovements`，`debitCredit=Debit` 记为 `SENT_PAYMENT`，`Credit` 记为
+>   `RECEIVED_PAYMENT`；`voucher` 同时作为 `txnId` / `utr`。
 
 > 接口参数里的 `userID` 一律被忽略，服务端用 API Key 绑定的用户强制覆盖，无需传递。
 
@@ -485,6 +502,8 @@ POST /saasVpa
 - `bhar` / `bharotp` 会返回该账号在 BharatPe 上的全部收款 UPI（`ui/v1/profile` 的 `qr_layer.vpas`），
   所以一个账号可能出现多条 `pa`；上游标记为失效的状态会被跳过，一个都取不到时退回收款二维码。
 - Yape / Yape OTP 会先查一次余额做探活，登录态失效（`-50200`）时会把账号置为封禁并返回 `account unauthorized`。
+- `phonepepay` 只返回绑定账号 `accRefId` 对应银行账户下的 VPA，不会混入同一手机号下其他银行账户。
+- `altoken` 优先返回账户展示号（`accountCodeDisplay`），没有时回退账号手机号（8 位本地号）。
 
 ---
 
@@ -587,6 +606,7 @@ POST /saasGetTrans
 - **Yape 服务端只保留最近 3 个月流水**，同步也只回溯 3 个自然月，更早的数据查不到。
 - `type` 只返回收支两类；`SUCCESS` 但没有 `utr` 的记录会显示为 `PENDING`；`utr` 为 `no utr` / `history utr` 时统一返回空串。
 - 同一账号的同步有分布式锁，并发调用会等待，最长 60 秒。
+- `altoken` 账单来自网关 `getMovements` 分页数据（`data.histories`），`debitCredit=Debit` 记为 `SENT_PAYMENT`、`Credit` 记为 `RECEIVED_PAYMENT`，`voucher` 同时作为 `txnId` / `utr`，币种 `Bs`。
 
 ---
 
@@ -688,9 +708,9 @@ POST /saasBindApp
 
 | 字段 | 类型 | 必传 | 说明 |
 | --- | --- | --- | --- |
-| `phone` | String | 是 | 账号手机号。Yape 为 8 位，可带 `+51`/`51`/`00591`/`0051` |
+| `phone` | String | 是 | 账号手机号。Yape 为 8 位，可带 `+51`/`51`/`00591`/`0051`；Altoken 为 8 位，可带 `+591`/`591`/`00591` |
 | `typeCode` | String | 是 | 钱包类型；`mobikwik_wallet_auto_buy` 与 `mobikwik`、`phonepe` 与 `phonepepay` 互为兼容类型，找不到本类型账号时会按兼容类型查 |
-| `pin` | String | 条件 | **`phonepepay` 必传**：UPI PIN；**`mobikwik`** 选填，见下方两种绑定状态 |
+| `pin` | String | 条件 | **`phonepepay` 必传**：UPI PIN；**`altoken` 必传**：Altoken 登录 PIN；**`mobikwik`** 选填，见下方两种绑定状态 |
 | `bankAccountId` | String | 条件 | **`phonepepay` 必传**：`3.6 查询银行列表` 返回的 `accountId` |
 | `vpa` | String | 条件 | **`phonepepay` 必传**：该 bankAccountId 下的收款 VPA |
 | `bankName` | String | 否 | **`phonepepay`**：银行名称，可原样回传银行列表里的值 |
@@ -743,6 +763,9 @@ POST /saasBindApp
   - 三者都不传：只做收款查询（`2.4 查询收款地址`），`/saasGetBal` 与 `/saasPay` 返回 `not support`。
   只传其中一两个会返回参数错误 `pin, bankAccountId and vpa are required together`。
 - `yapeotp` **不走本接口**，请使用 2.2 + 2.3 的 OTP 流程（见 2.7）。
+- `altoken` 必传 `pin`（登录 PIN，**不在 appToken 中**）；服务端用手机号 + PIN + appToken 中的设备档案调用
+  `makeSession` + `login`。人脸照片需提前通过 `3.2 上传头像`（`typeCode=altoken`）上传，绑定时服务端自动读取并调用
+  `verifyFace` 启用支付能力；缺少 `pin` 返回参数错误 `pin is empty`。绑定成功后 PIN 会保存到账号，session 失效时自动重建。
 
 ---
 
@@ -753,15 +776,16 @@ POST /saasUploadPic
 ```
 
 单独上传账号头像，与绑定流程解耦：**绑定前、绑定后都可以调用**，已存在的头像会被新图覆盖。
-支持 `typeCode=yape` 与 `typeCode=yapeotp`；对 `yapeotp` 来说这张图同时作为 `2.2 发送 OTP` 时的人脸照片。
+支持 `typeCode=yape`、`typeCode=yapeotp` 与 `typeCode=altoken`；对 `yapeotp` 来说这张图同时作为 `2.2 发送 OTP` 时的人脸照片；
+对 `altoken` 来说这张图作为绑定时 `verifyFace` 的人脸照片，保存在 `resBak/altokenpic/{手机号}.jpg`（与 Yape 的 `yapepic` 分开）。
 **不校验账号是否存在/归属**，按归一化后的手机号直接落盘。
 
 **请求参数**：
 
 | 字段 | 类型 | 必传 | 说明 |
 | --- | --- | --- | --- |
-| `phone` | String | 是 | Yape 手机号，8 位；可带 `+51`/`51`/`00591`/`0051` 前缀，服务端截取后 8 位 |
-| `typeCode` | String | 是 | `yape` 或 `yapeotp`，其他类型返回 `xxx not support upload pic` |
+| `phone` | String | 是 | 8 位本地手机号；Yape 可带 `+51`/`51`/`00591`/`0051` 前缀，Altoken 可带 `+591`/`591`/`00591` 前缀，服务端归一后取后 8 位 |
+| `typeCode` | String | 是 | `yape`、`yapeotp` 或 `altoken`，其他类型返回 `xxx not support upload pic` |
 | `picUrl` | String | 条件 | 图片地址，与 `picBase64` 二选一必传 |
 | `picBase64` | String | 条件 | 图片 base64，可带 `data:image/png;base64,` 前缀，与 `picUrl` 二选一必传 |
 
@@ -784,9 +808,10 @@ POST /saasUploadPic
 **注意**：
 
 - `picUrl` 与 `picBase64` 都传时以 `picUrl` 为准；两个都不传返回 `picUrl or picBase64 is required`。
-- 规则：最大 5 MB，`picUrl` 下载超时 10 秒，统一转成 JPEG 保存（透明区域铺白底），图片无法解码返回 `pic is not a valid image`。
+- 规则：最大 5 MB，`picUrl` 下载超时 10 秒；Yape / Yape OTP 统一转成 JPEG 保存（透明区域铺白底），图片无法解码返回 `pic is not a valid image`。
+- Altoken 保存原始图片字节，绑定时读取并传给 `verifyFace`（需满足 Altoken 人脸照片要求：短边 ≥ 720px、长边 ≥ 1280px，比例 1.2~2.0 等）。
 - 不校验账号是否存在、是否绑定其他用户：只要 `phone`/`typeCode` 合法就落盘，可提前为未导入的账号准备头像。
-- `yape` 与 `yapeotp` 共用同一张照片（都按手机号存储，互不区分类型）。
+- `yape` 与 `yapeotp` 共用同一张照片（都按手机号存储，互不区分类型）；`altoken` 单独存放在 `altokenpic` 目录，与 Yape 互不影响。
 - 覆盖是「临时文件 + 原子替换」，不会因为编码失败留下半张旧图。
 
 ---
@@ -834,6 +859,7 @@ POST /saasGetBal
 - `mobikwik` 查银行卡余额要求绑定带 `pin` + `bankAccountId`，否则返回 `not support`；
   传 `wallet=true` 改查钱包余额，**不要求绑定 PIN/银行卡**，与银行卡余额分开缓存（1 分钟）。
 - `easypaisa` 支持本接口，余额按账号缓存 1 分钟，币种 `PKR`。
+- `altoken` 支持本接口，读取 `data.clientAccountInfo.availableBalance`，币种 `Bs`；session 过期会自动刷新/重建后重试一次。
 - Yape / Yape OTP 余额缓存 10 分钟，缓存命中时 `lastUpdateTimestamp` 是缓存写入时间，不是本次查询时间。
 - 上游返回余额异常时返回 `GET Balance ERROR`。
 
@@ -909,6 +935,10 @@ POST /saasPay
   - 上游返回 `PWM80422 couldn't find account number` / `ESB99999`（通道与号码不匹配）时，服务端自动换另一个
     手机号通道重试一次。这类失败发生在询价阶段，未扣款，可安全重试；其它失败不会重试，避免重复出款。
   - `payType=bank` 固定走 `Account Number`，`ifsc` 即 `bank_code`。
+- `altoken` 支持本接口：**仅支持 `payType=bank`**；`bankAccount` 传收款账号，`ifsc` 传银行代码（`/saasAppBankList`
+  返回的 `accountId`），`bankName` 可传，未传时服务端按银行代码从银行列表解析。服务端会先调 `validateAccount`
+  取收款户名与账户 GUID，再调 `transferBank`，成功返回的 `voucher` 作为 `txnId`；网络/网关异常返回
+  `Payment is being processed by the bank.`，不要直接重复提交。
 - `jazzcash` 支持本接口：`payType=vpa` 只支持手机号收款（不支持 Raast 别名），服务端会先把
   `92` 前缀归一成 `0` 开头 11 位；不是手机号返回参数错误
   `jazzcash wallet transfer only supports mobile number receiver`；`payType=bank` 的 `ifsc` 是银行代码，
@@ -1019,12 +1049,15 @@ POST /saasAppBankList
 （从成功出款和账单 `CONTEXT_DATA` 里补录，存 Redis 跨实例共享）。返回项的 `accountId` 就是银行代码，
 代付时直接作为 `ifsc` 传回；还没学到任何银行时返回空数组。
 
+`altoken` 通过网关 `getBanks` 实时获取银行列表，返回项的 `accountId` 即银行代码、`bankName` 即银行名称，
+`accountNo` 为空串、`vpas` 为空数组；`saasPay`（`payType=bank`）时把 `accountId` 作为 `ifsc` 传回。
+
 **请求参数**：
 
 | 字段 | 类型 | 必传 | 说明 |
 | --- | --- | --- | --- |
 | `phone` | String | 是 | 账号手机号 |
-| `typeCode` | String | 是 | `phonepepay`、`easypaisa`、`mobikwik`（可支付态）有数据；其它类型直接返回空数组 |
+| `typeCode` | String | 是 | `phonepepay`、`easypaisa`、`mobikwik`（可支付态）、`altoken` 有数据；其它类型直接返回空数组 |
 | `proxyIp` | String | 否 | 指定出口代理 |
 | `proxyPort` | Integer | 否 | 代理端口 |
 | `proxyUsername` | String | 否 | 代理用户名 |
@@ -1034,10 +1067,10 @@ POST /saasAppBankList
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| `accountId` | String | 银行账户 ID，绑定 `phonepepay` 时作为 `bankAccountId` 传回；`jazzcash` 下是银行代码（代付时作为 `ifsc`） |
+| `accountId` | String | 银行账户 ID，绑定 `phonepepay` 时作为 `bankAccountId` 传回；`jazzcash` / `altoken` 下是银行代码（代付时作为 `ifsc`） |
 | `bankName` | String | 银行名称 |
-| `accountNo` | String | 银行账号（通常是掩码） |
-| `vpas` | Array\<String\> | 该账户下的收款 VPA，绑定时任选其一作为 `vpa` 传回 |
+| `accountNo` | String | 银行账号（`phonepepay` 通常是掩码；`altoken` 为空串） |
+| `vpas` | Array\<String\> | 该账户下的收款 VPA，绑定时任选其一作为 `vpa` 传回；`altoken` 为空数组 |
 
 **示例**：
 
@@ -1124,6 +1157,86 @@ POST /saasAppBankList
 | 13 | Digitt+ |
 | 36 | Punjab Provincial Cooperative Bank Limited |
 | 23 | HugoBank Limited |
+
+#### altoken 银行代码对照表
+
+以下为网关 `getBanks` 返回的银行代码对照（实际以 `/saasAppBankList` 实时返回为准）。代付 `payType=bank` 时把左侧代码作为 `ifsc`：
+
+| bankCode | 银行名称 |
+| --- | --- |
+| 1000 | CAMARA BANCO CENTRAL MLD |
+| 1001 | Banco Nacional de Bolivia |
+| 1003 | Banco Mercantil Santa Cruz S.A. |
+| 1004 | Banco Central de Bolivia |
+| 1005 | Banco de Crédito de Bolivia |
+| 1007 | BANCO DE LA NACION ARGENTINA |
+| 1009 | Banco BISA S.A. |
+| 1014 | Banco Unión |
+| 1016 | Banco Económico |
+| 1017 | Banco Solidario S.A. |
+| 1018 | Banco Ganadero |
+| 1033 | Banco FIE |
+| 1034 | Banco Fortaleza |
+| 25009 | PANAMERICAN SAFI |
+| 27002 | CIDRE IFD |
+| 27003 | CRECER IFD |
+| 27004 | DIA-DIACONIA IFD |
+| 27007 | IFU-FUNDACION BOLIVIANA PARA EL DESARROLLO IFD |
+| 27009 | IID-IDEPRO-DESARROLLO EMPRESARIAL INSTITUCION FINANCIERA DE DESARROLLO |
+| 27012 | PRO MUJER IFD |
+| 3001 | COOPERATIVA JESUS DE NAZARENO |
+| 3002 | COOPERATIVA SAN MARTIN DE PORRES |
+| 3003 | COOPERATIVA FATIMA |
+| 3004 | COOPERATIVA LA MERCED |
+| 3010 | COOPERATIVA DE AHORRO Y CREDITO ABIERTA SAN ANTONIO R.L. |
+| 3011 | COOPERATIVA PIO X R.L. |
+| 3015 | COOPERATIVA QUILLACOLLO |
+| 3016 | CJP- COOPERATIVA DE AHORRO Y CREDITO ABIERTA SAN JOSE DE PUNATA R.L. |
+| 3025 | COOPERATIVA DE AHORRO Y CREDITO ABIERTA SAN MATEO LTDA. |
+| 3029 | COOPERATIVA DE AHORRO Y CREDITO ABIERTA EDUCADORES GRAN CHACO R.L. |
+| 3044 | COOPERATIVA CACEF |
+| 3048 | COOPERATIVA DE AHORRO Y CREDITO ABIERTA MAGISTERIO RURAL DE CHUQUISACA R.L. |
+| 51001 | LINKSER |
+| 51002 | Administradora de Tarjetas de Crédito S.A. |
+| 53001 | MEF- TIGO MONEY |
+| 53002 | ENTEL FINANCIERA ESPM |
+| 74002 | BANCO PYME ECOFUTURO S.A. |
+| 74003 | BANCO PYME DE LA COMUNIDAD |
+| 75003 | LA PROMOTORA EFV |
+| 995 | CAMARA UNILINK |
+| MLD10000 | CAMARA BANCO CENTRAL MLD |
+| MLD1424 | MLD ENTIDAD DE DEPOSITO DE VALORES DE BOLIVIA S.A. |
+| MLD1474 | GES-GESTORA PUBLICA DE LA SEGURIDAD SOCIAL DE LARGO PLAZO |
+| MLD3005 | COOPERATIVA DE AHORRO Y CREDITO ABIERTA SAN PEDRO Ltda. |
+| MLD3006 | COOPERATIVA DE AHORRO Y CREDITO ABIERTA LOYOLA R.L. |
+| MLD3007 | COOPERATIVA DE AHORRO Y CREDITO ABIERTA CATEDRAL DE TARIJA LTDA. |
+| MLD3012 | COOPERATIVA DE AHORRO Y CREDITO ABIERTA INCA HUASI LTDA. |
+| MLD3021 | COOPERATIVA DE AHORRO Y CREDITO TRINIDAD LTDA |
+| MLD3022 | COOPERATIVA DE AHORRO Y CREDITO ABIERTA COMARAPA R.L. |
+| MLD3024 | COOPERATIVA DE AHORRO Y CREDITO ABIERTA SAN ROQUE R.L. |
+| MLD3026 | EL CHOROLQUE R.L. |
+| MLD3027 | COOPERATIVA DE AHORRO Y CREDITO ABIERTA MONSEÑOR FELIX GAINZA R.L. |
+| MLD3028 | COOPERATIVA DE AHORRO Y CREDITO MADRE Y MAESTRA LTDA. |
+| MLD3030 | COOPERATIVA DE AHORRO Y CREDITO ABIERTA CATEDRAL R.L. |
+| MLD3031 | COOPERATIVA DE AHORRO Y CREDITO ABIERTA ASUNCION LTDA. |
+| MLD3033 | COOPERATIVA DE AHORRO Y CREDITO ABIERTA SAN JOSE DE BERMEJO LTDA. |
+| MLD3034 | COOPERATIVA DE AHORRO Y CREDITO ABIERTA MAGISTERIO RURAL LTDA. |
+| MLD3043 | COOPERATIVA DE AHORRO Y CREDITO ABIERTA SAN CARLOS BORROMEO RL |
+| MLD3046 | CLS- COOPERATIVA DE AHORRO Y CREDITO ABIERTA LA SAGRADA FAMILIA R.L. |
+| MLD3047 | COOPERATIVA DE AHORRO Y CREDITO ABIERTA PROGRESO R.L. |
+| MLD3049 | COOPERATIVA DE AHORRO Y CRÉDITO ABIERTA SAN FRANCISCO SOLANO R.L. |
+| MLD3051 | COOPERATIVA DE AHORRO Y CREDITO ABIERTA SAN PEDRO AIQUILE R.L. |
+| MLD3052 | COOPERATIVA DE AHORRO Y CRÉDITO SOCIETARIA "SAN MARTIN" R.L. |
+| MLD3054 | CVE-COOPERATIVA DE AHORRO Y CREDITO SOCIETARIA VIRGEN DE LOS REMEDIOS R.L. |
+| MLD3055 | COOPERATIVA DE AHORRO Y CREDITO ABIERTA ASOCIACION DE PRODUCTORES DE LECHE |
+| MLD3059 | CHO-COOPERATIVA DE AHORRO Y CREDITO SOCIETARIA HOSPICIO R.L. |
+| MLD75001 | LA PRIMERA ENTIDAD FINANCIERA DE VIVIENDA |
+| MLD75004 | EL PROGRESO ENTIDAD FINANCIERA DE VIVIENDA |
+| UNI1001 | BANCO NACIONAL DE BOLIVIA S.A. |
+| UNI1016 | Banco Económico |
+| UNI27009 | IDEPRO-DESARROLLO EMPRESARIAL INSTITUCION FINANCIERA DE DESARROLLO |
+| UNI3025 | COOPERATIVA DE AHORRO Y CREDITO SAN MATEO |
+| UNI3029 | COOPERATIVA EDUCADORES GRAN CHACO |
 
 ---
 
@@ -1393,6 +1506,8 @@ POST /submitSuccessRate
    `phonepepay` 绑定前先调 `/saasAppBankList` 选银行账户，再带上 `pin` / `bankAccountId` / `vpa` 调 `/saasBindApp`；
    `yapeotp` 属于 OTP 类，发码时要带 PIN（`password`）和人脸照片（`picBase64` 或先调 `/saasUploadPic`），详见 2.7。
 4. 绑定成功后再调 `/saasVpa`、`/saasGetBal`、`/saasPay`、`/saasGetTrans`；头像需要单独更新时调 `/saasUploadPic`。
+   `altoken` 绑定前先调 `/saasUploadPic`（`typeCode=altoken`）上传人脸照片，绑定时传 `pin`；
+   代付仅支持 `payType=bank`，银行代码通过 `/saasAppBankList` 获取。
    `easypaisa` 还可按需调 `/saasGetAccountType` 看号类型、`/saasGetLimit` 看剩余额度。
 5. 代付遇到 `Payment is being processed by the bank.` 不要重试，先查账单或人工确认。
 6. 判断结果只看 `code`（`1` 为成功），HTTP 状态码不代表业务结果；失败后按 `bizCode` 判断分支与展示文案，
