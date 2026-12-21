@@ -19,6 +19,7 @@
    - [4.3 创建代付订单](#43-创建代付订单)
    - [4.4 查询代付订单](#44-查询代付订单)
    - [4.5 查询余额](#45-查询余额)
+   - [4.6 补单](#46-补单)
 5. [订单状态](#5-订单状态)
 6. [商户异步通知（回调）](#6-商户异步通知回调)
 7. [附录 A：错误提示与错误码汇总](#附录-a错误提示与错误码汇总)
@@ -52,6 +53,7 @@
 | 创建代付订单 | POST | `/api/open/payout/create` | 代付下单，返回平台订单号与手续费 |
 | 查询代付订单 | POST | `/api/open/payout/query` | 按商户订单号查询代付结果（只读） |
 | 查询余额 | POST | `/api/open/balance/query` | 按币种查询商户余额与冻结金额（只读） |
+| 补单 | POST | `/api/open/payment/replenish` | 提交订单号与 UTR 到上游通道补单 |
 | 商户异步通知 | POST | 商户自定义 `notify_url` | 平台主动推送订单终态，见第 6 节 |
 
 ---
@@ -256,7 +258,7 @@ curl -X POST '/api/open/balance/query' \
 ```json
 {
   "code": 400,
-  "message": "订单金额 amount 只支持整数, 当前为 100.5, 请按 100.00 的格式传递",
+  "message": "amount only supports integers, current: 100.5, please use a format like 100.00",
   "tm": 1788888888
 }
 ```
@@ -300,7 +302,7 @@ curl -X POST '/api/open/balance/query' \
 
 - 所有接口都需要 `merchant_no`、`timestamp`、`sign`（签名也可放 `X-SIGN` 请求头）。
 - 所有字符串字段在业务校验前会**去掉首尾空格**；`merchant_no` 必须与 API Key 所属商户**完全一致**（区分大小写）。
-- `currency` 必须与平台币种配置中的代码**完全一致**（区分大小写，例如配置为 `VND` 时传 `vnd` 会提示“币种不存在”）。
+- `currency` 必须与平台币种配置中的代码**完全一致**（区分大小写，例如配置为 `VND` 时传 `vnd` 会提示 `Currency not found: vnd`）。
 - `trade_no` 在同一商户下唯一；**支付与代付共用同一唯一约束**，同一个 `trade_no` 不能既用于支付又用于代付。
 - 下单接口的校验顺序为：`merchant_no` → `version` → `trade_no` → `amount` → `currency` → `product_no` → `notify_url` → 其他业务字段 → `timestamp` → 订单号查重 → 产品/通道匹配 → 创建订单 → 请求通道。报错总是**第一个**未通过的校验，修正后可能暴露下一个问题。
 
@@ -642,6 +644,62 @@ curl -X POST '/api/open/balance/query' \
 > - 该商户在该币种下还没有任何余额记录时，`balance` 与 `freeze` 均返回 `"0.0000"`，不报错。
 > - 余额按币种隔离，查询其他币种需要单独调用。
 
+### 4.6 补单
+
+`POST /api/open/payment/replenish`
+
+提交订单号与 UTR，由平台转发到订单对应的上游通道补单。仅支持支付订单；上游通道不支持补单时返回明确的不支持提示。
+
+#### 请求参数
+
+| 参数 | 必填 | 类型/长度 | 说明 |
+| --- | --- | --- | --- |
+| `merchant_no` | 是 | String ≤64 | 商户编号，必须与 API Key 所属商户一致 |
+| `trade_no` | 条件必填 | String ≤64 | 商户订单号，与 `platform_trace_no` 二选一 |
+| `platform_trace_no` | 条件必填 | String | 平台订单号，与 `trade_no` 二选一 |
+| `utr` | 是 | String | 支付 UTR |
+| `timestamp` | 是 | String | 10 位或 13 位时间戳，误差 5 分钟内 |
+| `sign` | 否 | String | 签名，也可放请求头 `X-SIGN` |
+
+#### 请求示例
+
+```json
+{
+  "merchant_no": "100353972",
+  "trade_no": "test20260101001",
+  "utr": "635079115799",
+  "timestamp": "1788888888",
+  "sign": "..."
+}
+```
+
+#### 返回参数（`data.result`）
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `platform_trace_no` | String | 平台订单号 |
+| `trade_no` | String | 商户订单号 |
+| `utr` | String | 提交的支付 UTR |
+| `replenished` | Boolean | 补单是否成功，成功固定为 `true` |
+
+#### 返回示例
+
+```json
+{
+  "code": 200,
+  "message": "success",
+  "tm": 1788888888,
+  "data": {
+    "result": {
+      "platform_trace_no": "ORD202601011200001234",
+      "trade_no": "test20260101001",
+      "utr": "635079115799",
+      "replenished": true
+    }
+  }
+}
+```
+
 ---
 
 ## 5. 订单状态
@@ -880,7 +938,23 @@ curl -X POST '/api/open/balance/query' \
 | `currency {x} does not match order {no} currency {y}` | 查询币种与订单币种不一致 |
 | `Currency not found: {x}` | 余额查询时币种不在配置中 |
 
-### A.6 系统与框架异常
+### A.6 补单业务校验（400）
+
+| 提示信息 | 触发条件 |
+| --- | --- |
+| `utr is required` | 未传 `utr` |
+| `trade_no or platform_trace_no is required` | `trade_no` 与 `platform_trace_no` 都未传 |
+| `Order not found: merchant {m} has no order {no}` | 该商户下查不到该订单 |
+| `Order {no} is a payout order, replenishment is only supported for payment orders` | 对代付订单调用补单 |
+| `Order {no} has no channel information` | 订单没有关联通道 |
+| `Channel {name} does not support replenishment` | 上游通道未实现补单能力 |
+| `MoclickPay order not found` | 上游返回订单不存在 |
+| `MoclickPay utr has already been used` | 上游返回 UTR 已被使用 |
+| `MoclickPay order has not been paid` | 上游返回订单未付款 |
+| `MoclickPay payment amount does not match order amount` | 上游返回金额不匹配 |
+| `MoclickPay replenishment failed, status: {status}` | 上游返回其它补单失败状态 |
+
+### A.7 系统与框架异常
 
 | code | 提示信息 | 触发条件 |
 | --- | --- | --- |
