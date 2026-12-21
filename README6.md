@@ -360,6 +360,7 @@ curl -X POST '/api/open/balance/query' \
 | `amount` | String | 订单金额，2 位小数 |
 | `order_time` | long | 下单时间，**秒级时间戳** |
 | `url` | String | 通道返回的支付/收银台地址；通道未返回时该字段不出现 |
+| `upi_link` | String | 上游返回的 UPI 链接（如 `upi://pay?pa=...&pn=...&am=...&cu=...`）；没有时为空串 `""` |
 | `status` | String | 订单状态，下单成功为 `pending`，见第 5 节 |
 
 #### 返回示例
@@ -379,6 +380,7 @@ curl -X POST '/api/open/balance/query' \
       "amount": "100.00",
       "order_time": 1788888888,
       "url": "https://pay.example.com/cashier?token=abc123",
+      "upi_link": "",
       "status": "pending"
     }
   }

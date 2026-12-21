@@ -360,6 +360,7 @@ Additional notes:
 | `amount` | String | Order amount, 2 decimal places |
 | `order_time` | long | Order creation time, **second-level timestamp** |
 | `url` | String | Payment/cashier URL returned by the channel; field is absent if the channel does not return one |
+| `upi_link` | String | UPI link returned by the upstream channel (e.g. `upi://pay?pa=...&pn=...&am=...&cu=...`); empty string `""` if none |
 | `status` | String | Order status; `pending` on successful order creation, see Section 5 |
 
 #### Response Example
@@ -379,6 +380,7 @@ Additional notes:
       "amount": "100.00",
       "order_time": 1788888888,
       "url": "https://pay.example.com/cashier?token=abc123",
+      "upi_link": "",
       "status": "pending"
     }
   }
