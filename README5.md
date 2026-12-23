@@ -35,6 +35,8 @@
 | `X-SIGN` | 是 | 按 1.3 计算的签名，**大写十六进制** |
 
 > 请求来源 IP 必须命中 `whiteIp`（`whiteIp` 为空时不校验）。
+> 服务端按可信代理层数（`rate.limit.trusted-proxy-hops`）从 `X-Forwarded-For` 右侧解析真实客户端 IP，
+> 客户端自行伪造最左侧 `X-Forwarded-For` 不会影响白名单判定。
 
 ### 1.3 签名规则
 
@@ -721,7 +723,7 @@ POST /saasBindApp
 | `proxyPort` | Integer | 否 | 代理端口 |
 | `proxyUsername` | String | 否 | 代理用户名 |
 | `proxyPassword` | String | 否 | 代理密码 |
-| `faceData` | Object | 否 | **仅 `altoken`**：完整 SDK 人脸采集数据（`imageJpegBase64`、`faceCoordinates`、`hint`、`metadata`、`clientGuid` 等），传了则直接作为 `face_data` 调用 `verifyFace`，优先于已上传的图片/face_data 文件 |
+| `faceData` | String | 否 | **仅 `altoken`**：完整 SDK 人脸采集数据的 JSON 字符串（`imageJpegBase64`、`faceCoordinates`、`hint`、`metadata`、`clientGuid` 等），服务端会校验 JSON 合法性；传了则解析后作为 `face_data` 调用 `verifyFace`，优先于已上传的图片/face_data 文件 |
 
 **响应**：`Boolean`，`true` 表示绑定成功。
 
@@ -793,7 +795,7 @@ POST /saasUploadPic
 | `typeCode` | String | 是 | `yape`、`yapeotp` 或 `altoken`，其他类型返回 `xxx not support upload pic` |
 | `picUrl` | String | 条件 | 图片地址，与 `picBase64` 二选一必传 |
 | `picBase64` | String | 条件 | 图片 base64，可带 `data:image/png;base64,` 前缀，与 `picUrl` 二选一必传 |
-| `faceData` | Object | 否 | **仅 `altoken`**：完整 SDK 人脸采集数据（`imageJpegBase64`、`faceCoordinates`、`hint`、`metadata`、`clientGuid` 等）；传了则保存为 `resBak/altokenpic/{手机号}.json`，优先于 `picUrl`/`picBase64` |
+| `faceData` | String | 否 | **仅 `altoken`**：完整 SDK 人脸采集数据的 JSON 字符串（`imageJpegBase64`、`faceCoordinates`、`hint`、`metadata`、`clientGuid` 等）；服务端校验 JSON 合法性后保存为 `resBak/altokenpic/{手机号}.json`，优先于 `picUrl`/`picBase64` |
 
 **响应**：无 `data`（`data: null`）。
 
@@ -815,8 +817,9 @@ POST /saasUploadPic
 
 - `picUrl` 与 `picBase64` 都传时以 `picUrl` 为准；两个都不传返回 `picUrl or picBase64 is required`。
 - 规则：最大 5 MB，`picUrl` 下载超时 10 秒；Yape / Yape OTP 统一转成 JPEG 保存（透明区域铺白底），图片无法解码返回 `pic is not a valid image`。
+- `picUrl` 仅允许公网 `http`/`https` 地址：服务端会解析目标主机并拒绝内网/回环/链路本地/保留地址；最多跟随 5 次重定向且逐跳校验，响应体超过 5 MB 或下载失败返回 `download picUrl failed`。
 - Altoken 保存原始图片字节，绑定时读取并传给 `verifyFace`（需满足 Altoken 人脸照片要求：短边 ≥ 720px、长边 ≥ 1280px，比例 1.2~2.0 等）。
-- **`altoken` 人脸采集数据更新**：`verifyFace` 支持 `face_data`（完整 SDK 人脸采集数据，跳过本地人脸检测与坐标合成）；通过本接口传 `faceData` 时保存为 `resBak/altokenpic/{手机号}.json`，绑定请求也支持直接传 `faceData`。`face_data` 需包含 `imageJpegBase64`、`faceCoordinates`、`hint`、`metadata`（校验 hint 归属时还需 `clientGuid`）。
+- **`altoken` 人脸采集数据更新**：`verifyFace` 支持 `face_data`（完整 SDK 人脸采集数据，跳过本地人脸检测与坐标合成）；通过本接口传 `faceData` 时保存为 `resBak/altokenpic/{手机号}.json`，绑定请求也支持直接传 `faceData`。`face_data` 需包含 `imageJpegBase64`、`faceCoordinates`、`hint`、`metadata`（校验 hint 归属时还需 `clientGuid`）；请求中的 `faceData` 必须传 JSON 字符串，非法 JSON 返回 `faceData must be a valid json string`。
 - 不校验账号是否存在、是否绑定其他用户：只要 `phone`/`typeCode` 合法就落盘，可提前为未导入的账号准备头像。
 - `yape` 与 `yapeotp` 共用同一张照片（都按手机号存储，互不区分类型）；`altoken` 单独存放在 `altokenpic` 目录，与 Yape 互不影响。
 - 覆盖是「临时文件 + 原子替换」，不会因为编码失败留下半张旧图。
@@ -894,6 +897,7 @@ POST /saasPay
 | `bankName` | String | 条件 | **`jazzcash`**：`payType=bank` 且 `otherWallet` 不为 `true` 时必传；**`altoken`**：可传；未传时服务端按 `ifsc` 从银行列表解析，解析不到返回 `bankName is empty` |
 | `otherWallet` | Boolean | 否 | **仅 `jazzcash`**：收款方是钱包账号时传 `true`，`bankCode` 可空（网关默认 `99`）；默认 `false` 走普通银行卡 |
 | `aliasType` | String | 否 | **仅 `easypaisa`**：收款方通道，`Easypaisa`（本行钱包）或 `Mobile Number`（JazzCash / 跨钱包手机号），也接受 `MSISDN` / `JazzCash` / `easypaisa wallet` 等写法。不传时按号段自动判断（见 3.4 注意） |
+| `outTradeNo` | String | 否 | 商户代付订单号（幂等键，最长 64 字符）。传了同一用户下相同 `outTradeNo` 只会真正出款一次，成功结果缓存 24 小时并原样返回；失败不缓存，可用同一单号重试。**建议所有代付请求都传，避免网络重试/请求重放导致重复出款** |
 
 **响应**：`SaasPayRespDto`
 
