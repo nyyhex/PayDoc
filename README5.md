@@ -299,9 +299,10 @@ curl -X POST 'https://<host>/api/open/saasGetBal' \
 > `altoken`（Altoken，玻利维亚）是 App 类钱包：`appToken` 由改包 App 上报（保存设备档案等账号数据），
 > 登录 PIN **不放在 appToken 中**，由绑定接口 `saasBindApp` 的 `pin` 字段提交并在绑定成功后保存到账号。
 > 币种为 `Bs`；对外手机号为 8 位本地号，支持 `+591` / `591` / `00591` 前缀，归一后取后 8 位。
-> - 人脸验证：支付能力需要先调 `verifyFace`。人脸照片统一通过 `3.2 上传头像`（`typeCode=altoken`）上传，
->   保存在服务端 `resBak/altokenpic/{手机号}.jpg`（与 Yape 的 `yapepic` 分开）；绑定时服务端自动读取该照片调用
->   `verifyFace` 启用支付能力，返回的新 session 会被保存。
+> - 人脸验证：支付能力需要先调 `verifyFace`。支持两种方式：
+>   1. 完整 SDK 人脸采集数据 `face_data`（包含 `imageJpegBase64`、`faceCoordinates`、`hint`、`metadata`、`clientGuid` 等，网关直接复用 SDK 坐标与 metadata，跳过本地照片预处理），可通过 `saasBindApp` 的 `faceData` 字段直接提交，或通过 `3.2 上传头像`（`typeCode=altoken`）的 `faceData` 字段上传并保存为 `resBak/altokenpic/{手机号}.json`；
+>   2. 普通图片 `selfie_b64`，通过 `3.2 上传头像`（`typeCode=altoken`）上传图片并保存为 `resBak/altokenpic/{手机号}.jpg`（与 Yape 的 `yapepic` 分开），绑定时服务端读取图片转 base64 调用 `verifyFace`。
+>   绑定请求带 `faceData` 或已上传 face_data 文件时优先使用 `face_data`，否则回退 `selfie_b64`；`verifyFace` 返回的新 session 会被保存。
 > - 绑定：`saasBindApp` 必传 `pin`（登录 PIN）；服务端用手机号 + PIN + appToken 中的设备档案调 `makeSession` + `login`。
 >   session 过期（`-50301`/`-50300`）自动 `login` 刷新后重试；session 无效（`-50200`）用账号保存的 PIN 重新
 >   `makeSession` + `login` 后重试一次。
@@ -309,7 +310,8 @@ curl -X POST 'https://<host>/api/open/saasGetBal' \
 > - 收款地址：`/saasVpa` 优先返回账户展示号（`accountCodeDisplay`），没有时回退账号手机号。
 > - 银行列表：`/saasAppBankList` 调网关 `getBanks`，返回项 `accountId` 即银行代码、`bankName` 即银行名称。
 > - 代付：`/saasPay` 仅支持 `payType=bank`；`ifsc` 传银行代码，`bankName` 可传，未传时按 `ifsc` 从银行列表解析；
->   服务端先调 `validateAccount` 取收款户名与账户 GUID 再调 `transferBank`，返回 `voucher` 作为 `txnId`。
+>   网关按 `destinationBankCode` 自动路由 Banco Sol 行内(1017)/其他银行。`payeeName` 在非 Banco Sol 时必传，
+>   Banco Sol 可省略（网关内部校验收款户名）；成功返回 `voucher` 作为 `txnId`。
 > - 账单：`/saasGetTrans` 分页拉取 `getMovements`，`debitCredit=Debit` 记为 `SENT_PAYMENT`，`Credit` 记为
 >   `RECEIVED_PAYMENT`；`voucher` 同时作为 `txnId` / `utr`。
 
@@ -719,6 +721,7 @@ POST /saasBindApp
 | `proxyPort` | Integer | 否 | 代理端口 |
 | `proxyUsername` | String | 否 | 代理用户名 |
 | `proxyPassword` | String | 否 | 代理密码 |
+| `faceData` | Object | 否 | **仅 `altoken`**：完整 SDK 人脸采集数据（`imageJpegBase64`、`faceCoordinates`、`hint`、`metadata`、`clientGuid` 等），传了则直接作为 `face_data` 调用 `verifyFace`，优先于已上传的图片/face_data 文件 |
 
 **响应**：`Boolean`，`true` 表示绑定成功。
 
@@ -764,8 +767,9 @@ POST /saasBindApp
   只传其中一两个会返回参数错误 `pin, bankAccountId and vpa are required together`。
 - `yapeotp` **不走本接口**，请使用 2.2 + 2.3 的 OTP 流程（见 2.7）。
 - `altoken` 必传 `pin`（登录 PIN，**不在 appToken 中**）；服务端用手机号 + PIN + appToken 中的设备档案调用
-  `makeSession` + `login`。人脸照片需提前通过 `3.2 上传头像`（`typeCode=altoken`）上传，绑定时服务端自动读取并调用
-  `verifyFace` 启用支付能力；缺少 `pin` 返回参数错误 `pin is empty`。绑定成功后 PIN 会保存到账号，session 失效时自动重建。
+  `makeSession` + `login`。人脸验证数据可通过本接口的 `faceData` 字段直接提交，或提前通过 `3.2 上传头像`（`typeCode=altoken`）上传
+  `faceData` / 图片；绑定时优先使用 `face_data`，否则回退 `selfie_b64` 调用 `verifyFace` 启用支付能力，缺少人脸数据返回
+  `please upload pic`；缺少 `pin` 返回参数错误 `pin is empty`。绑定成功后 PIN 会保存到账号，session 失效时自动重建。
 
 ---
 
@@ -777,7 +781,8 @@ POST /saasUploadPic
 
 单独上传账号头像，与绑定流程解耦：**绑定前、绑定后都可以调用**，已存在的头像会被新图覆盖。
 支持 `typeCode=yape`、`typeCode=yapeotp` 与 `typeCode=altoken`；对 `yapeotp` 来说这张图同时作为 `2.2 发送 OTP` 时的人脸照片；
-对 `altoken` 来说这张图作为绑定时 `verifyFace` 的人脸照片，保存在 `resBak/altokenpic/{手机号}.jpg`（与 Yape 的 `yapepic` 分开）。
+对 `altoken` 来说这张图作为绑定时 `verifyFace` 的人脸照片，保存在 `resBak/altokenpic/{手机号}.jpg`（与 Yape 的 `yapepic` 分开）；
+若传 `faceData` 则保存完整人脸采集数据到 `resBak/altokenpic/{手机号}.json`，绑定时优先以 `face_data` 调用 `verifyFace`。
 **不校验账号是否存在/归属**，按归一化后的手机号直接落盘。
 
 **请求参数**：
@@ -788,6 +793,7 @@ POST /saasUploadPic
 | `typeCode` | String | 是 | `yape`、`yapeotp` 或 `altoken`，其他类型返回 `xxx not support upload pic` |
 | `picUrl` | String | 条件 | 图片地址，与 `picBase64` 二选一必传 |
 | `picBase64` | String | 条件 | 图片 base64，可带 `data:image/png;base64,` 前缀，与 `picUrl` 二选一必传 |
+| `faceData` | Object | 否 | **仅 `altoken`**：完整 SDK 人脸采集数据（`imageJpegBase64`、`faceCoordinates`、`hint`、`metadata`、`clientGuid` 等）；传了则保存为 `resBak/altokenpic/{手机号}.json`，优先于 `picUrl`/`picBase64` |
 
 **响应**：无 `data`（`data: null`）。
 
@@ -810,6 +816,7 @@ POST /saasUploadPic
 - `picUrl` 与 `picBase64` 都传时以 `picUrl` 为准；两个都不传返回 `picUrl or picBase64 is required`。
 - 规则：最大 5 MB，`picUrl` 下载超时 10 秒；Yape / Yape OTP 统一转成 JPEG 保存（透明区域铺白底），图片无法解码返回 `pic is not a valid image`。
 - Altoken 保存原始图片字节，绑定时读取并传给 `verifyFace`（需满足 Altoken 人脸照片要求：短边 ≥ 720px、长边 ≥ 1280px，比例 1.2~2.0 等）。
+- **`altoken` 人脸采集数据更新**：`verifyFace` 支持 `face_data`（完整 SDK 人脸采集数据，跳过本地人脸检测与坐标合成）；通过本接口传 `faceData` 时保存为 `resBak/altokenpic/{手机号}.json`，绑定请求也支持直接传 `faceData`。`face_data` 需包含 `imageJpegBase64`、`faceCoordinates`、`hint`、`metadata`（校验 hint 归属时还需 `clientGuid`）。
 - 不校验账号是否存在、是否绑定其他用户：只要 `phone`/`typeCode` 合法就落盘，可提前为未导入的账号准备头像。
 - `yape` 与 `yapeotp` 共用同一张照片（都按手机号存储，互不区分类型）；`altoken` 单独存放在 `altokenpic` 目录，与 Yape 互不影响。
 - 覆盖是「临时文件 + 原子替换」，不会因为编码失败留下半张旧图。
@@ -881,10 +888,10 @@ POST /saasPay
 | `vpa` | String | 条件 | `payType=vpa` 必传，收款方收款地址。**Yape 传收款方手机号** |
 | `bankAccount` | String | 条件 | `payType=bank` 必传，收款银行账号 |
 | `ifsc` | String | 条件 | `payType=bank` 必传，银行代码。Yape / Yape OTP 传 3.5 里的 `bank_code`，如 `1005`（BANCO DE CREDITO / BCP）；服务端会按代码自动补上银行名称与缩写，未知代码返回 `unknown code_bank xxx, see bankName(code)` |
-| `payeeName` | String | 条件 | 收款人全名。**Yape / Yape OTP 银行代付必传**；其他钱包可忽略 |
+| `payeeName` | String | 条件 | 收款人全名。**Yape / Yape OTP 银行代付必传**；**Altoken** 非 Banco Sol(`1017`) 时必传，Banco Sol 可省略；其他钱包可忽略 |
 | `amount` | String | 是 | 金额，必须大于 0；Yape / Yape OTP 会四舍五入到两位小数 |
 | `wallet` | Boolean | 否 | **仅 `mobikwik`**：`true` 用钱包（Pocket UPI）余额出款，默认 `false` 走银行卡通道；钱包支付只支持整数卢比 |
-| `bankName` | String | 条件 | **仅 `jazzcash`**：`payType=bank` 且 `otherWallet` 不为 `true` 时必传（上游 IBFT 要求 `bank_code` + `bank_name`） |
+| `bankName` | String | 条件 | **`jazzcash`**：`payType=bank` 且 `otherWallet` 不为 `true` 时必传；**`altoken`**：可传；未传时服务端按 `ifsc` 从银行列表解析，解析不到返回 `bankName is empty` |
 | `otherWallet` | Boolean | 否 | **仅 `jazzcash`**：收款方是钱包账号时传 `true`，`bankCode` 可空（网关默认 `99`）；默认 `false` 走普通银行卡 |
 | `aliasType` | String | 否 | **仅 `easypaisa`**：收款方通道，`Easypaisa`（本行钱包）或 `Mobile Number`（JazzCash / 跨钱包手机号），也接受 `MSISDN` / `JazzCash` / `easypaisa wallet` 等写法。不传时按号段自动判断（见 3.4 注意） |
 
@@ -936,9 +943,10 @@ POST /saasPay
     手机号通道重试一次。这类失败发生在询价阶段，未扣款，可安全重试；其它失败不会重试，避免重复出款。
   - `payType=bank` 固定走 `Account Number`，`ifsc` 即 `bank_code`。
 - `altoken` 支持本接口：**仅支持 `payType=bank`**；`bankAccount` 传收款账号，`ifsc` 传银行代码（`/saasAppBankList`
-  返回的 `accountId`），`bankName` 可传，未传时服务端按银行代码从银行列表解析。服务端会先调 `validateAccount`
-  取收款户名与账户 GUID，再调 `transferBank`，成功返回的 `voucher` 作为 `txnId`；网络/网关异常返回
-  `Payment is being processed by the bank.`，不要直接重复提交。
+  返回的 `accountId`），`bankName` 可传，未传时服务端按银行代码从银行列表解析，解析不到返回 `bankName is empty`。
+  网关按 `destinationBankCode` 自动路由：Banco Sol(`1017`) 行内转账可省略 `payeeName`（网关自动校验收款户名并处理），
+  其他银行 `payeeName` 必传（缺失返回 `payeeName is empty`）。成功返回的 `voucher` 作为 `txnId`；
+  网络/网关异常返回 `Payment is being processed by the bank.`，不要直接重复提交。
 - `jazzcash` 支持本接口：`payType=vpa` 只支持手机号收款（不支持 Raast 别名），服务端会先把
   `92` 前缀归一成 `0` 开头 11 位；不是手机号返回参数错误
   `jazzcash wallet transfer only supports mobile number receiver`；`payType=bank` 的 `ifsc` 是银行代码，
@@ -1506,7 +1514,7 @@ POST /submitSuccessRate
    `phonepepay` 绑定前先调 `/saasAppBankList` 选银行账户，再带上 `pin` / `bankAccountId` / `vpa` 调 `/saasBindApp`；
    `yapeotp` 属于 OTP 类，发码时要带 PIN（`password`）和人脸照片（`picBase64` 或先调 `/saasUploadPic`），详见 2.7。
 4. 绑定成功后再调 `/saasVpa`、`/saasGetBal`、`/saasPay`、`/saasGetTrans`；头像需要单独更新时调 `/saasUploadPic`。
-   `altoken` 绑定前先调 `/saasUploadPic`（`typeCode=altoken`）上传人脸照片，绑定时传 `pin`；
+   `altoken` 绑定前先调 `/saasUploadPic`（`typeCode=altoken`）上传人脸照片或 `faceData`（也可在 `/saasBindApp` 直接传 `faceData`），绑定时传 `pin`；
    代付仅支持 `payType=bank`，银行代码通过 `/saasAppBankList` 获取。
    `easypaisa` 还可按需调 `/saasGetAccountType` 看号类型、`/saasGetLimit` 看剩余额度。
 5. 代付遇到 `Payment is being processed by the bank.` 不要重试，先查账单或人工确认。
