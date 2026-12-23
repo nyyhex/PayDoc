@@ -35,8 +35,6 @@
 | `X-SIGN` | 是 | 按 1.3 计算的签名，**大写十六进制** |
 
 > 请求来源 IP 必须命中 `whiteIp`（`whiteIp` 为空时不校验）。
-> 服务端按可信代理层数（`rate.limit.trusted-proxy-hops`）从 `X-Forwarded-For` 右侧解析真实客户端 IP，
-> 客户端自行伪造最左侧 `X-Forwarded-For` 不会影响白名单判定。
 
 ### 1.3 签名规则
 
